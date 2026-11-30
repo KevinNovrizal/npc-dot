@@ -1,0 +1,53 @@
+name: INTI Android APK
+
+on:
+  push:
+    branches: [main, 'claude/**']
+    paths: ['inti/**', '.github/workflows/inti-android.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: inti-android-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: inti
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: inti/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - run: npx cap sync android
+      - name: Build debug APK
+        working-directory: inti/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+      - run: cp android/app/build/outputs/apk/debug/app-debug.apk INTI.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: INTI-apk
+          path: inti/INTI.apk
+      - name: Publish as the "inti-latest" GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete inti-latest -y --cleanup-tag || true
+          gh release create inti-latest INTI.apk --target "$GITHUB_SHA" --title "INTI (build terbaru)" --notes "APK Android dari ${GITHUB_SHA::7} (${GITHUB_REF_NAME}). Unduh INTI.apk di HP, buka, lalu izinkan instal dari sumber ini." --prerelease

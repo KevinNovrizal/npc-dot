@@ -24,3 +24,6 @@ npm run build    # production build in dist/
 - [ARCHITECTURE.md](ARCHITECTURE.md) — engine layers, scheduling, nav, rendering, persistence, tests
 - [NPC_SYSTEM.md](NPC_SYSTEM.md) — data model, needs, brain, action modules, relationships, memory, goals
 - [ROADMAP.md](ROADMAP.md) — milestones and what comes next
+
+## INTI (game kedua)
+Folder [`inti/`](inti/) berisi game terpisah tentang NPC yang belajar, membelah diri dan menulis kodenya sendiri. Lihat [inti/README.md](inti/README.md).

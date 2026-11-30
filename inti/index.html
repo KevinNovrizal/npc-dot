@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+    <meta name="theme-color" content="#20262f" />
+    <meta name="description" content="INTI: dunia sandbox. Kamu menjadi kekuatan alam; Inti dan keturunannya belajar sendiri, membangun desa dan kerajaan, berdagang, berperang, dan menulis hukumnya sendiri." />
+    <link rel="icon" type="image/png" href="./icon-192.png" />
+    <title>INTI</title>
+  </head>
+  <body>
+    <canvas id="view"></canvas>
+
+    <header id="top">
+      <div class="pill clock"><b id="day">Tahun 1</b><span id="time">Hari 1 07:00</span></div>
+      <div class="pill play">
+        <button id="b-pause" aria-label="Jeda">⏸</button>
+        <button id="b-speed" aria-label="Kecepatan">1×</button>
+      </div>
+    </header>
+    <div id="news" class="hidden" role="status"></div>
+    <div id="phint" class="hidden"><span id="phint-t"></span><button id="phint-x" aria-label="Batal">✕</button></div>
+    <div id="info" class="hidden" role="dialog"></div>
+
+    <div id="fabs">
+      <button id="b-zin" aria-label="Perbesar">＋</button>
+      <button id="b-zout" aria-label="Perkecil">－</button>
+      <button id="b-follow" aria-label="Ikuti" class="on">◎</button>
+    </div>
+
+    <footer id="dock">
+      <div id="tray" class="hidden">
+        <div class="seg tray-cats" id="tray-cats"></div>
+        <div class="tray-chips" id="tray-chips"></div>
+        <div class="tray-foot"><span id="tray-desc">Pilih kuasa, lalu ketuk atau usap peta.</span><span class="brush" id="brush"></span></div>
+      </div>
+      <button id="card" class="card" aria-label="Buka pikiran">
+        <span class="avatar" id="cd-dot"></span>
+        <span class="txt">
+          <span class="nm"><b id="cd-name">Inti</b><span id="cd-meta" class="meta"></span></span>
+          <span class="doing" id="cd-doing">berpikir</span>
+          <span class="mini"><i id="cd-k"></i><i id="cd-t"></i></span>
+        </span>
+      </button>
+      <nav id="nav">
+        <button data-t="kuasa"><span>✋</span>Kuasa</button>
+        <button data-t="inti"><span>🧠</span>Inti</button>
+        <button data-t="kerajaan"><span>👑</span>Kerajaan</button>
+        <button data-t="spesies"><span>🐾</span>Spesies</button>
+        <button data-t="sejarah"><span>📜</span>Sejarah</button>
+        <button data-t="dunia"><span>⚙️</span>Dunia</button>
+      </nav>
+    </footer>
+
+    <section id="sheet" class="hidden" aria-modal="true">
+      <div class="handle" id="handle"><i></i></div>
+      <div class="sheet-head"><h2 id="sheet-title">Pikiran</h2><button id="b-close" aria-label="Tutup">✕</button></div>
+      <div class="body" id="body"></div>
+    </section>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
