@@ -1,8 +1,11 @@
 import { H, W, idx, type ObjType } from './sim/world';
-import { hash } from './sim/rng';
 import { deviceEffects } from './sim/items';
+import { drawFog, drawTerrain } from './terrain';
+import { drawCivLabels, drawCivStruct, drawFire, drawFolk, drawFx, drawSeason, drawTerritory, drawUnits, drawWeather, hueMap, shake } from './render2';
 import type { Animal } from './sim/fauna';
 import { devices, hour, type Agent, type State } from './sim/sim';
+
+const OBJ_DOT: Record<ObjType, string> = { tree: '#2f5a26', rock: '#6f6a64', reed: '#9fb85a', bush: '#c0404c', clay: '#b9714a', crystal: '#b070e0' };
 
 export interface Camera { x: number; y: number; z: number }
 export const TILE = 28;
@@ -23,26 +26,22 @@ export function draw(ctx: CanvasRenderingContext2D, s: State, cam: Camera, vw: n
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.fillStyle = '#2c3340';
   ctx.fillRect(0, 0, vw, vh);
-  ctx.setTransform(ts, 0, 0, ts, vw / 2 - cam.x * ts, vh / 2 - cam.y * ts);
+  const sh = shake(s);
+  ctx.setTransform(ts, 0, 0, ts, vw / 2 - (cam.x + sh.x) * ts, vh / 2 - (cam.y + sh.y) * ts);
   const x0 = Math.max(0, Math.floor(cam.x - vw / 2 / ts) - 1), x1 = Math.min(W, Math.ceil(cam.x + vw / 2 / ts) + 1);
   const y0 = Math.max(0, Math.floor(cam.y - vh / 2 / ts) - 1), y1 = Math.min(H, Math.ceil(cam.y + vh / 2 / ts) + 1);
   const w = s.world;
-  // ground
-  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
-    const i = idx(x, y), g = w.ground[i];
-    const n = (hash(`${x},${y}`) % 100) / 100;
-    ctx.fillStyle = g === 2 ? `hsl(203 55% ${74 + n * 3}%)` : g === 1 ? `hsl(43 52% ${86 + n * 3}%)` : `hsl(${92 + n * 8} 32% ${84 + n * 3}%)`;
-    ctx.fillRect(x, y, 1.02, 1.02);
-    if (g === 2) {
-      ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = 0.04;
-      const ph = t / 900 + n * 6;
-      ctx.beginPath(); ctx.moveTo(x + 0.2, y + 0.5 + Math.sin(ph) * 0.08); ctx.lineTo(x + 0.55, y + 0.5 + Math.sin(ph + 1) * 0.08); ctx.stroke();
-    }
-  }
+  drawTerrain(ctx, w, x0, y0, x1, y1);
+  const far = ts < 11; // zoomed far out: draw simple shapes only
+  const vhm = hueMap(s);
+  const tierOf = new Map<number, number>();
+  for (const v of s.civ.villages) tierOf.set(v.id, s.civ.tribes.find((q) => q.id === v.tribe)?.tier ?? 0);
+  drawTerritory(ctx, s, vhm, x0, y0, x1, y1);
   // structures
   for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
     const st = w.st[idx(x, y)];
     if (!st) continue;
+    if (st.own !== undefined) { drawCivStruct(ctx, st, x, y, vhm.get(st.own) ?? 0, far, tierOf.get(st.own) ?? 0); continue; }
     if (st.t === 'farm') {
       ctx.fillStyle = '#c4a581'; rr(ctx, x + 0.06, y + 0.06, 0.88, 0.88, 0.12); ctx.fill();
       ctx.strokeStyle = 'rgba(120,86,50,0.35)'; ctx.lineWidth = 0.04;
@@ -98,27 +97,19 @@ export function draw(ctx: CanvasRenderingContext2D, s: State, cam: Camera, vw: n
   // objects
   for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
     const o = w.obj[idx(x, y)];
-    if (o) drawObj(ctx, o.t, o.amt, x + 0.5, y + 0.5, t);
+    if (!o) continue;
+    if (far) { ctx.fillStyle = OBJ_DOT[o.t]; ctx.fillRect(x + 0.2, y + 0.2, 0.6, 0.6); } else drawObj(ctx, o.t, o.amt, x + 0.5, y + 0.5, t);
   }
+  drawFire(ctx, s, x0, y0, x1, y1, t);
   // animals
   for (const an of s.fauna.animals) {
     if (an.x < x0 - 1 || an.x > x1 + 1 || an.y < y0 - 1 || an.y > y1 + 1) continue;
-    if (!w.seen[idx(Math.floor(an.x), Math.floor(an.y))]) continue;
+    if (far) { ctx.fillStyle = an.g.temper > 0.6 ? '#d0453a' : `hsl(${an.g.hue} 45% 45%)`; ctx.beginPath(); ctx.arc(an.x, an.y, 0.45, 0, 7); ctx.fill(); continue; }
     drawAnimal(ctx, an, t);
   }
-  // fog of war
-  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
-    if (w.seen[idx(x, y)]) continue;
-    ctx.fillStyle = 'rgba(44,51,64,0.93)';
-    ctx.fillRect(x, y, 1.02, 1.02);
-  }
-  ctx.fillStyle = 'rgba(44,51,64,0.35)';
-  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
-    if (!w.seen[idx(x, y)]) continue;
-    let edge = false;
-    for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const nx = x + a, ny = y + b; if (nx >= 0 && ny >= 0 && nx < W && ny < H && !w.seen[idx(nx, ny)]) edge = true; }
-    if (edge) ctx.fillRect(x, y, 1.02, 1.02);
-  }
+  drawFog(ctx, x0, y0, x1, y1);
+  drawFolk(ctx, s, vhm, x0, y0, x1, y1, far);
+  drawUnits(ctx, s, x0, y0, x1, y1, far);
   // threads between clones and core
   const core = s.agents.find((a) => !a.clone)!;
   for (const a of s.agents) {
@@ -127,6 +118,8 @@ export function draw(ctx: CanvasRenderingContext2D, s: State, cam: Camera, vw: n
     ctx.beginPath(); ctx.moveTo(core.x, core.y); ctx.lineTo(a.x, a.y); ctx.stroke(); ctx.setLineDash([]);
   }
   for (const a of s.agents) drawAgent(ctx, a, a.id === selected, t);
+  drawFx(ctx, s, t);
+  drawWeather(ctx, s, t, far, ts);
   // night tint
   const h = hour(s);
   const dark = h < 5 ? 1 : h < 7 ? 1 - (h - 5) / 2 : h < 19 ? 0 : h < 21 ? (h - 19) / 2 : 1;
@@ -146,8 +139,10 @@ export function draw(ctx: CanvasRenderingContext2D, s: State, cam: Camera, vw: n
     }
     ctx.globalCompositeOperation = 'source-over';
   }
+  drawSeason(ctx, s, vw, vh, t);
   // labels in screen space (crisp text)
   const sx = (x: number) => vw / 2 + (x - cam.x) * ts, sy = (y: number) => vh / 2 + (y - cam.y) * ts;
+  drawCivLabels(ctx, s, sx, sy, ts, vw, vh);
   for (const a of s.agents) {
     const r = (a.clone ? 0.27 : 0.38) * ts;
     const X = sx(a.x), Y = sy(a.y);

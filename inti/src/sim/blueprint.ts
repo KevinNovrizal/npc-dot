@@ -1,5 +1,5 @@
 import type { Rng } from './rng';
-import { CX, CY, H, W, idx, inb, type StructType, type World } from './world';
+import { CX, CY, H, W, idx, inb, isBlocked, type StructType, type World } from './world';
 
 export interface Rect { x: number; y: number; w: number; h: number }
 export interface Blueprint { rooms: Rect[]; beds: number; chests: number; benches: number; farms: number; wallMat: string; rev: number; pen?: Rect | null }
@@ -103,7 +103,7 @@ function validRect(w: World, r: Rect): boolean {
   for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) {
     if (!inb(x, y) || x < 1 || y < 1 || x >= W - 1 || y >= H - 1) return false;
     const i = idx(x, y);
-    if (w.ground[i] === 2) return false;
+    if (isBlocked(w.ground[i])) return false;
     const o = w.obj[i];
     if (o && (o.t === 'rock' || o.t === 'crystal' || o.t === 'clay')) return false;
     if (x >= FARM_ORIGIN.x - 1 && x <= FARM_ORIGIN.x + 3 && y >= FARM_ORIGIN.y - 1 && y <= FARM_ORIGIN.y + 2) return false;
@@ -160,7 +160,7 @@ export function placePen(w: World, bp: Blueprint): Rect | null {
     for (let y = r.y; y < r.y + r.h && ok; y++) for (let x = r.x; x < r.x + r.w && ok; x++) {
       if (!inb(x, y) || x < 1 || y < 1 || x >= W - 1 || y >= H - 1) { ok = false; break; }
       const i = idx(x, y);
-      if (w.ground[i] === 2 || plan.has(i) || w.st[i]) ok = false;
+      if (isBlocked(w.ground[i]) || plan.has(i) || w.st[i]) ok = false;
       const o = w.obj[i];
       if (o && (o.t === 'rock' || o.t === 'crystal' || o.t === 'clay')) ok = false;
     }

@@ -1,6 +1,6 @@
 import { Rng } from './rng';
 import {
-  CX, CY, H, OBJ_AMT, OBJ_NAME, OBJ_TYPES, OBJ_YIELD, W, findPath, genWorld, idx, inb, walkable,
+  CX, CY, H, OBJ_AMT, OBJ_NAME, OBJ_TYPES, OBJ_YIELD, W, findPath, genWorld, idx, inb, walkable, G, GROUND, isBlocked, isWater,
   type ObjType, type StructType, type World,
 } from './world';
 import { combine, describe, deviceEffects, initItems, pairKey, propText, type ItemDef } from './items';
@@ -12,6 +12,8 @@ import { farmCells, houseCenter, initialBlueprint, placePen, planTiles, redesign
 import {
   PRODUCT, childGenome, genFauna, inRect, speciate, stepFauna, traits, type Animal, type Fauna,
 } from './fauna';
+import { CIV_TICK, YEAR_DAYS, SEASONS, findSite, foundTribe, newCiv, stepCiv, forgetVillageCache, type Civ, type CivCtx, type Hist } from './civ';
+import { newNature, rainAt, stepNature, type Nature, type NatureEnv } from './nature';
 
 export const DAY = 2400;
 export const EPOCH = DAY / 4;
@@ -80,6 +82,9 @@ export interface State {
   stats: { splits: number; merges: number; experiments: number; built: number; gathered: number; maxClones: number; versions: number; hunts: number; tamed: number; bred: number };
   cooldown: number;
   fauna: Fauna;
+  civ: Civ;
+  nature: Nature;
+  hist: Hist[];
 }
 
 const GREEK = ['α', 'β', 'γ', 'δ', 'ε', 'ζ', 'η', 'θ', 'κ', 'λ', 'μ', 'σ', 'φ', 'ψ', 'ω'];
@@ -113,10 +118,10 @@ export function newGame(seed = (Math.random() * 1e9) | 0): State {
   R = new Rng(seed);
   const world = genWorld(R);
   const s: State = {
-    v: 3, seed, tick: Math.round(DAY * (7 / 24)), rng: R.s, world, items: initItems(), chest: {},
+    v: 4, seed, tick: Math.round(DAY * (7 / 24)), rng: R.s, world, items: initItems(), chest: {},
     bp: initialBlueprint(), agents: [], nextId: 1, log: [],
     stats: { splits: 0, merges: 0, experiments: 0, built: 0, gathered: 0, maxClones: 1, versions: 1, hunts: 0, tamed: 0, bred: 0 },
-    cooldown: 0, fauna: genFauna(world, R, 1),
+    cooldown: 0, fauna: genFauna(world, R, 1), civ: newCiv(), nature: newNature(), hist: [],
   };
   const a: Agent = {
     id: s.nextId++, name: 'Inti', x: CX + 0.5, y: CY + 0.5, hue: 190, clone: false, parent: 0, role: null, born: s.tick,
@@ -124,6 +129,7 @@ export function newGame(seed = (Math.random() * 1e9) | 0): State {
   };
   s.agents.push(a);
   reveal(s, a, 5);
+  hist(s, 'Dunia tercipta. Di tengah benua, Inti membuka mata untuk pertama kali.', 'zaman');
   log(s, 'Inti', 'Inti lahir. Ia belum tahu apa-apa tentang dunia ini.', 'big');
   return s;
 }
@@ -172,7 +178,7 @@ function reveal(s: State, a: Agent, r = 3.5) {
     s.world.seen[i] = 1;
     const o = s.world.obj[i];
     if (o) learn(s, a, `lihat:${o.t}`, `Menemukan ${OBJ_NAME[o.t]} untuk pertama kali.`, 'peta');
-    if (s.world.ground[i] === 2) learn(s, a, 'lihat:air', 'Menemukan air. Air tidak bisa diseberangi.', 'peta');
+    if (isWater(s.world.ground[i])) learn(s, a, 'lihat:air', 'Menemukan air. Air tidak bisa diseberangi.', 'peta');
   }
 }
 
@@ -309,7 +315,7 @@ export function jobs(s: State): Job[] {
     if (!have || have.t !== want) out.push({ i, want, upgrade: false });
     else if (want === 'wall' && have.mat !== s.bp.wallMat) out.push({ i, want, upgrade: true });
   }
-  s.world.st.forEach((st, i) => { if (st && st.t !== 'device' && !plan.has(i)) out.push({ i, want: null, upgrade: false }); });
+  s.world.st.forEach((st, i) => { if (st && st.t !== 'device' && st.own === undefined && !plan.has(i)) out.push({ i, want: null, upgrade: false }); });
   out.sort((p, q) => (p.want === null ? -1 : (order[p.want] ?? 5) + (p.upgrade ? 4 : 0)) - (q.want === null ? -1 : (order[q.want] ?? 5) + (q.upgrade ? 4 : 0)));
   jobsCache = { rev: sig, jobs: out };
   return out;
@@ -327,8 +333,11 @@ function cost(s: State, j: Job): Record<string, number> {
     case 'farm': return { serat: 1 };
     case 'device': return {};
     case 'fence': return { kayu: 1 };
+    default: return {};
   }
 }
+/** Call when something outside Inti's own work changes buildings (disasters, god powers). */
+export function invalidateJobs() { jobsCache = null; }
 const affordable = (s: State, a: Agent, c: Record<string, number>) => Object.entries(c).every(([k, n]) => count(a, s, k) >= n);
 function reservedCells(s: State, except: Agent): Set<number> {
   const r = new Set<number>();
@@ -368,14 +377,34 @@ function frontier(s: State, a: Agent, rng: Rng): number {
   let best = -1, bv = Infinity;
   for (let k = 0; k < 160; k++) {
     const i = rng.int(W * H);
-    if (s.world.seen[i] || s.world.ground[i] === 2) continue;
+    if (s.world.seen[i] || isBlocked(s.world.ground[i])) continue;
     const d = Math.hypot((i % W) - a.x, ((i / W) | 0) - a.y);
     const v = d + rng.next() * 8;
     if (v < bv) { bv = v; best = i; }
   }
   return best;
 }
-const unexplored = (s: State) => s.world.seen.reduce((n, v, i) => n + (v || s.world.ground[i] === 2 ? 0 : 1), 0);
+let unexCache = { tick: -1, n: 0, w: null as World | null };
+/** Share of the land around home (radius 22) that Inti has not seen yet: curiosity fades as home becomes known. */
+let nearCache = { tick: -1, v: 0 };
+const nearUnexplored = (s: State) => {
+  if (nearCache.tick === s.tick) return nearCache.v;
+  const h = houseCenter(s.bp);
+  let tot = 0, un = 0;
+  for (let y = Math.max(0, Math.floor(h.y) - 22); y < Math.min(H, h.y + 22); y++) for (let x = Math.max(0, Math.floor(h.x) - 22); x < Math.min(W, h.x + 22); x++) {
+    const i = idx(x, y);
+    if (isBlocked(s.world.ground[i])) continue;
+    tot++; if (!s.world.seen[i]) un++;
+  }
+  nearCache = { tick: s.tick, v: tot ? un / tot : 0 };
+  return nearCache.v;
+};
+const unexplored = (s: State) => {
+  if (unexCache.tick === s.tick && unexCache.w === s.world) return unexCache.n;
+  const n = s.world.seen.reduce((n, v, i) => n + (v || isBlocked(s.world.ground[i]) ? 0 : 1), 0);
+  unexCache = { tick: s.tick, n, w: s.world };
+  return n;
+};
 function nearestStruct(s: State, a: Agent, t: StructType, pred?: (i: number) => boolean): number {
   let best = -1, bd = Infinity;
   for (const i of hasStruct(s, t)) {
@@ -514,7 +543,7 @@ function drives(s: State, a: Agent): Partial<Record<ActName, number>> {
   const food = Object.keys({ ...s.chest, ...a.inv }).reduce((n, k) => n + (s.items[k]?.kind === 'makanan' ? count(a, s, k) : 0), 0);
   d['kumpul buah'] = food < 4 ? 0.4 + (100 - a.kenyang) / 60 : 0.1;
   d['tidur'] = ((100 - a.tenaga) / 35) * (night ? 1.6 : 0.6);
-  d['jelajah'] = (calm ? 0.4 : 0.1) + 1.4 * (unexplored(s) / (W * H));
+  d['jelajah'] = (calm ? 0.3 : 0.1) + 1.4 * nearUnexplored(s);
   d['eksperimen'] = calm ? 1.3 : 0.3;
   d['buat'] = 0.9;
   d['baca'] = 0.8;
@@ -819,7 +848,7 @@ function complete(s: State, a: Agent, t: Task) {
     case 'pasang': {
       const it = t.data.item as string;
       const i = t.data.i as number;
-      if (s.world.st[i] || s.world.ground[i] === 2 || !take(a, s, it, 1)) break;
+      if (s.world.st[i] || isBlocked(s.world.ground[i]) || !take(a, s, it, 1)) break;
       s.world.obj[i] = null;
       s.world.st[i] = { t: 'device', mat: it, crop: -1 };
       const d = s.items[it];
@@ -896,14 +925,15 @@ function evict(s: State, b: Agent) {
 const cap = (x: string) => x[0].toUpperCase() + x.slice(1);
 export const STRUCT_NAME: Record<StructType, string> = {
   wall: 'dinding', floor: 'lantai', door: 'pintu', bed: 'kasur', chest: 'peti', bench: 'meja kerja', farm: 'ladang', device: 'ciptaan', fence: 'pagar',
+  rumah: 'rumah warga', balai: 'balai desa', ladang: 'ladang desa', kuil: 'kuil', menara: 'menara jaga', pasar: 'pasar',
 };
 function refund(s: State, t: StructType, mat: string) {
   if (t === 'device') { addInv(s.chest, mat, 1); return; }
-  const c: Record<StructType, Record<string, number>> = {
+  const c: Partial<Record<StructType, Record<string, number>>> = {
     wall: mat === 'kayu' ? { kayu: 1, batu: 1 } : { [mat]: 1 }, floor: { kayu: 1 }, door: { kayu: 2 }, bed: { kayu: 2, serat: 2 },
     chest: { kayu: 3 }, bench: { kayu: 2, batu: 2 }, farm: { serat: 1 }, device: {}, fence: { kayu: 1 },
   };
-  for (const [k, n] of Object.entries(c[t])) addInv(s.chest, k, n);
+  for (const [k, n] of Object.entries(c[t] ?? {})) addInv(s.chest, k, n);
 }
 
 // ───────────────────────── animals: hunting, taming, breeding
@@ -1039,7 +1069,7 @@ function deviceSpot(s: State, rng: Rng): number {
     const x = Math.round(h.x + Math.cos(ang) * r), y = Math.round(h.y + Math.sin(ang) * r);
     if (!inb(x, y)) continue;
     const i = idx(x, y);
-    if (plan.has(i) || s.world.st[i] || s.world.ground[i] === 2 || !s.world.seen[i]) continue;
+    if (plan.has(i) || s.world.st[i] || isBlocked(s.world.ground[i]) || !s.world.seen[i]) continue;
     const o = s.world.obj[i];
     if (o && o.t !== 'bush' && o.t !== 'reed') continue;
     return i;
@@ -1192,6 +1222,9 @@ export function step(s: State) {
     if (Math.hypot(x.x - a.x, x.y - a.y) < 4.5) learn(s, a, `lihat-hewan:${x.sp}`, `Melihat hewan: ${spName(s, x.sp)} (${traits(x.g).join(', ')}).`, 'hewan');
   }
   if (Math.floor(((s.tick - 1) % DAY) / DAY * 24) === 5 && Math.floor(h) === 6) dawn(s);
+  // the wider world: weather, disasters, peoples and kingdoms
+  stepNature(natureEnv(s)); saveRng(s);
+  if (s.tick % CIV_TICK === 0) { stepCiv(s.civ, civCtx(s)); saveRng(s); }
   if (s.tick % 60 === 0) world(s, night);
   if (!night && s.tick > s.cooldown && s.tick % 120 === 0 && wantsSplit(s)) split(s);
   const c = core(s);
@@ -1201,6 +1234,8 @@ export function step(s: State) {
 /** Every morning, residents and the core share what they learned (the hive mind). */
 function dawn(s: State) {
   const c = core(s);
+  if (dayOf(s) >= 2 && dayOf(s) % 2 === 0) seedTribe(s);
+  gatherTribeKnowledge(s);
   for (const a of s.agents) {
     if (!a.resident) continue;
     let got = 0;
@@ -1219,7 +1254,7 @@ function dawn(s: State) {
 function wantsSplit(s: State): boolean {
   const c = core(s);
   if (!canSplit(s) || c.tenaga < 55 || hour(s) > 15 || hour(s) < 7) return false;
-  const work = jobs(s).filter((j) => affordable(s, c, cost(s, j))).length + jobs(s).length * 0.3 + unexplored(s) / 60;
+  const work = jobs(s).filter((j) => affordable(s, c, cost(s, j))).length + jobs(s).length * 0.3 + Math.min(4, unexplored(s) / 300);
   return work > 6 + (s.agents.length - 1) * 5;
 }
 
@@ -1243,7 +1278,7 @@ function move(s: State, a: Agent, t: Task): boolean {
   const nx = (nxt % W) + 0.5, ny = ((nxt / W) | 0) + 0.5;
   if (!walkable(s.world, nx | 0, ny | 0) && !(t.act === 'bangun' && nxt === t.data.i)) { t.path = []; return true; }
   const dx = nx - a.x, dy = ny - a.y, d = Math.hypot(dx, dy);
-  const sp = a.tenaga < 10 ? SPEED * 0.5 : SPEED;
+  const sp = (a.tenaga < 10 ? SPEED * 0.5 : SPEED) * (GROUND[s.world.ground[idx(Math.floor(a.x), Math.floor(a.y))]]?.slow ?? 1);
   if (d <= sp) {
     a.x = nx; a.y = ny; t.path.shift();
     if (s.tick % 2 === 0) reveal(s, a);
@@ -1319,11 +1354,11 @@ function world(s: State, night: boolean) {
       const x = (i % W) + rng.range(-2, 2), y = ((i / W) | 0) + rng.range(-2, 2);
       if (inb(x, y)) {
         const j = idx(x, y);
-        if (!w.obj[j] && !w.st[j] && w.ground[j] !== 2 && Math.hypot(x - CX, y - CY) > 4 && (t !== 'reed' || w.ground[j] === 1)) w.obj[j] = { t, amt: OBJ_AMT[t] };
+        if (!w.obj[j] && !w.st[j] && !isBlocked(w.ground[j]) && Math.hypot(x - CX, y - CY) > 4 && (t !== 'reed' || w.ground[j] === G.PANTAI || w.ground[j] === G.RAWA) && (t !== 'tree' || GROUND[w.ground[j]].grass || w.ground[j] === G.BUKIT)) w.obj[j] = { t, amt: OBJ_AMT[t] };
       }
     } else if (t === 'tree' || t === 'bush') {
       const x = rng.int(W), y = rng.int(H), j = idx(x, y);
-      if (!w.obj[j] && !w.st[j] && w.ground[j] === 0) w.obj[j] = { t, amt: OBJ_AMT[t] };
+      if (!w.obj[j] && !w.st[j] && (w.ground[j] === G.RUMPUT || w.ground[j] === G.HUTAN)) w.obj[j] = { t, amt: OBJ_AMT[t] };
     }
   }
   // house needs evolve
@@ -1384,14 +1419,76 @@ export function serialize(s: State): string {
 export function deserialize(txt: string): State | null {
   try {
     const s = JSON.parse(txt) as State;
-    if (s.v !== 3 || !s.world || !s.agents?.length) return null;
+    if (s.v !== 4 || !s.world || !s.agents?.length) return null;
     // repair positions broken by an older bug (NaN is saved as null)
     const home = houseCenter(s.bp);
     for (const a of s.agents) if (!Number.isFinite(a.x) || !Number.isFinite(a.y)) { a.x = Math.floor(home.x) + 0.5; a.y = Math.floor(home.y) + 0.5; a.task = null; }
     for (const an of s.fauna.animals) if (!Number.isFinite(an.x) || !Number.isFinite(an.y)) { an.x = Math.floor(home.x) + 0.5; an.y = Math.floor(home.y) + 0.5; }
     jobsCache = null;
+    forgetVillageCache();
     return s;
   } catch { return null; }
 }
 
 export { houseCenter, farmCells };
+
+// ───────────────────────── the wider world (god-sim layer)
+export const yearOf = (s: State) => Math.floor((dayOf(s) - 1) / YEAR_DAYS) + 1;
+export const seasonOf = (s: State) => Math.floor(((dayOf(s) - 1) % YEAR_DAYS) / (YEAR_DAYS / 4));
+export const seasonName = (s: State) => SEASONS[seasonOf(s)];
+export function hist(s: State, text: string, kind: string) {
+  s.hist.push({ day: dayOf(s), text, kind });
+  if (s.hist.length > 700) s.hist.splice(0, s.hist.length - 700);
+}
+export function civCtx(s: State): CivCtx {
+  return {
+    rng: rngOf(s), day: dayOf(s), season: seasonOf(s), tick: s.tick, world: s.world, items: s.items, seed: s.seed, fauna: s.fauna,
+    hist: (t, k) => hist(s, t, k), onStructChange: () => { jobsCache = null; }, home: houseCenter(s.bp),
+    rainAt: (x, y) => rainAt(s.nature, x, y), drought: s.nature.drought > 0,
+  };
+}
+export function natureEnv(s: State): NatureEnv {
+  return {
+    rng: rngOf(s), tick: s.tick, day: dayOf(s), season: seasonOf(s), world: s.world, civ: s.civ, fauna: s.fauna, nature: s.nature,
+    hist: (t, k) => hist(s, t, k), civCtx: () => civCtx(s), onStructChange: () => { jobsCache = null; },
+    hurtAgentsAt: (x, y, r, dmg, why) => {
+      for (const a of s.agents) {
+        if (Math.hypot(a.x - x, a.y - y) > r) continue;
+        a.tenaga = Math.max(0, a.tenaga - dmg); a.hurt = 60;
+        learn(s, a, `bencana:${why}`, `${cap(why)} itu berbahaya. Aku harus menjauh darinya.`, 'alam');
+      }
+    },
+  };
+}
+/** Inti seeds new peoples from itself: a resident (or a part of Inti) leaves to found a tribe. */
+function seedTribe(s: State) {
+  const c = core(s);
+  const ctx = civCtx(s);
+  const mine = s.civ.tribes.filter((t) => t.alive && t.faith === 'Leluhur Inti' && t.parent === null);
+  if (mine.length >= 5) return;
+  const home = houseCenter(s.bp);
+  const site = findSite(s.world, s.civ, ctx.rng, home.x, home.y, 15, 34, home);
+  if (!site) { saveRng(s); return; }
+  const res = s.agents.find((a) => a.resident && !a.merging);
+  const founder = res ? res.name : c.name;
+  if (res) s.agents = s.agents.filter((a) => a !== res);
+  const known = Object.values(s.items).filter((d) => !d.by && (!d.base || ['kayu', 'batu', 'serat', 'buah', 'liat'].includes(d.id))).map((d) => d.id);
+  const t = foundTribe(s.civ, ctx, site.x, site.y, { founder, pop: 6, known, faith: 'Leluhur Inti', culture: undefined });
+  saveRng(s);
+  const txt = res ? `${res.name} merantau membawa ilmu Inti dan mendirikan Suku ${t.name}.` : `Inti membelah sebagian dirinya menjadi rakyat baru: Suku ${t.name}.`;
+  log(s, founder, txt, 'split');
+  hist(s, txt, 'suku');
+  learn(s, c, `suku:${t.id}`, `Keturunanku menjadi Suku ${t.name}. Mereka akan belajar sendiri dan mengirim ilmunya padaku.`, 'diri');
+}
+/** Tribes descended from Inti send back what they invent; their knowledge merges into Inti. */
+function gatherTribeKnowledge(s: State) {
+  const c = core(s);
+  for (const t of s.civ.tribes) {
+    if (t.faith !== 'Leluhur Inti') continue;
+    for (const id of t.known) {
+      const d = s.items[id];
+      if (!d || !d.by) continue;
+      learn(s, c, `ilmu-suku:${id}`, `Dari Suku ${t.name}: ${d.name} (${describe(d)}).`, 'cipta', true);
+    }
+  }
+}

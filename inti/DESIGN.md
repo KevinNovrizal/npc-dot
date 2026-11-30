@@ -69,3 +69,16 @@ menutupi area yang belum dijelajahi. Siang/malam.
    yang lebih lengkap (variabel, fungsi kecil).
 3. **Opsional:** sambungan LLM supaya Inti bisa "berpikir" dengan bahasa dan menulis
    aturan yang lebih kaya. Butuh internet dan ada biaya API, jadi hanya kalau kamu mau.
+
+## v4 — Dunia god-sim (sandbox)
+
+Pemain menjadi kekuatan alam, bukan pengendali makhluk.
+
+- **Peta 128×88 prosedural**: benua, laut, danau, gunung, bukit, hutan, gurun, salju, rawa. Tanah digambar pixel art (8×8 per petak) agar jenisnya mudah dibedakan; semua yang lain vektor.
+- **Kuasa** (`src/sim/powers.ts`): kuas tanah (10 jenis), hujan, badai, pohon, semak, batu, kristal, hapus, manusia, makhluk baru, berkah, kutukan, petir, api, meteor, gempa, banjir, wabah, hasut perang, damaikan, persaudaraan.
+- **Suku & kerajaan** (`src/sim/civ.ts`): keturunan Inti merantau menjadi suku (ilmunya ikut, dan penemuan mereka kembali ke Inti). Desa punya penduduk, lumbung, kayu, batu, prajurit; rumah dan ladang dibangun di peta; pohon dan batu benar-benar habis ditebang/ditambang. Wilayah diklaim; perantau mendirikan desa baru; ≥3 desa = kerajaan.
+- **Ilmu tanpa daftar**: riset = menggabungkan bahan yang diketahui lewat alkimia yang sama dengan Inti. Senjata, alat, perangkat, perahu (bahan keras ≥7), obat muncul dari sifat. Zaman dinamai dari bahan yang mereka temukan.
+- **Hukum yang berevolusi**: tiap suku punya aturan `JIKA var op k MAKA tindakan ×w`. Tiap 3 hari ia menguji mutasi; disahkan hanya kalau kemakmuran tidak memburuk.
+- **Diplomasi**: opini antar suku (budaya, iman, perbatasan, dagang), sekutu, perang (pasukan berjalan, pertempuran, desa direbut), damai karena lelah perang, pecah saat suksesi atau ketidakpuasan, bersatu secara damai.
+- **Alam** (`src/sim/nature.ts`): 4 musim (1 tahun = 8 hari), awan bergerak, hujan, badai petir, kemarau, kebakaran yang menjalar, banjir, gempa yang mengubah tanah, meteor berkristal, wabah yang menyebar lewat pedagang. Suku yang menyaksikan kuasa bisa mulai memuja dewa baru.
+- **Sejarah**: semua peristiwa ditulis otomatis per tahun (tab Sejarah).

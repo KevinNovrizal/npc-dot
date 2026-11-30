@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
     <meta name="theme-color" content="#20262f" />
-    <meta name="description" content="INTI: satu makhluk yang belajar sendiri, membelah diri, menyatu kembali, membangun rumah, dan menulis kodenya sendiri." />
+    <meta name="description" content="INTI: dunia sandbox. Kamu menjadi kekuatan alam; Inti dan keturunannya belajar sendiri, membangun desa dan kerajaan, berdagang, berperang, dan menulis hukumnya sendiri." />
     <link rel="icon" type="image/png" href="./icon-192.png" />
     <title>INTI</title>
   </head>
@@ -12,13 +12,14 @@
     <canvas id="view"></canvas>
 
     <header id="top">
-      <div class="pill clock"><b id="day">Hari 1</b><span id="time">07:00</span></div>
+      <div class="pill clock"><b id="day">Tahun 1</b><span id="time">Hari 1 07:00</span></div>
       <div class="pill play">
         <button id="b-pause" aria-label="Jeda">⏸</button>
         <button id="b-speed" aria-label="Kecepatan">1×</button>
       </div>
     </header>
     <div id="news" class="hidden" role="status"></div>
+    <div id="phint" class="hidden"><span id="phint-t"></span><button id="phint-x" aria-label="Batal">✕</button></div>
     <div id="info" class="hidden" role="dialog"></div>
 
     <div id="fabs">
@@ -28,6 +29,11 @@
     </div>
 
     <footer id="dock">
+      <div id="tray" class="hidden">
+        <div class="seg tray-cats" id="tray-cats"></div>
+        <div class="tray-chips" id="tray-chips"></div>
+        <div class="tray-foot"><span id="tray-desc">Pilih kuasa, lalu ketuk atau usap peta.</span><span class="brush" id="brush"></span></div>
+      </div>
       <button id="card" class="card" aria-label="Buka pikiran">
         <span class="avatar" id="cd-dot"></span>
         <span class="txt">
@@ -37,10 +43,11 @@
         </span>
       </button>
       <nav id="nav">
-        <button data-t="pikiran"><span>🧠</span>Pikiran</button>
-        <button data-t="kode"><span>⌨️</span>Kode</button>
-        <button data-t="ilmu"><span>📚</span>Ilmu</button>
-        <button data-t="jurnal"><span>📜</span>Jurnal</button>
+        <button data-t="kuasa"><span>✋</span>Kuasa</button>
+        <button data-t="inti"><span>🧠</span>Inti</button>
+        <button data-t="kerajaan"><span>👑</span>Kerajaan</button>
+        <button data-t="spesies"><span>🐾</span>Spesies</button>
+        <button data-t="sejarah"><span>📜</span>Sejarah</button>
         <button data-t="dunia"><span>⚙️</span>Dunia</button>
       </nav>
     </footer>

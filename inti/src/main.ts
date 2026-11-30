@@ -1,15 +1,18 @@
 import './styles.css';
 import { draw, TILE, type Camera } from './render';
-import { H, OBJ_NAME, OBJ_YIELD, W, idx, inb } from './sim/world';
+import { GROUND, H, OBJ_NAME, OBJ_YIELD, W, idx, inb } from './sim/world';
 import { animalAt, traits, PRODUCT } from './sim/fauna';
 import {
-  STRUCT_NAME, canSplit, core, dayOf, deserialize, devices, hour, newGame, recall, serialize, split, step, taskLabel, teach,
+  STRUCT_NAME, canSplit, core, dayOf, deserialize, devices, hour, newGame, recall, serialize, split, step, taskLabel, teach, yearOf, seasonName,
   type Agent, type State,
 } from './sim/sim';
 import { describe as describeItem, deviceText, propText } from './sim/items';
+import { POWERS, POWER_CATS, applyPower, powerById, type PowerCat } from './sim/powers';
+import { leaderTraits, popOf, powerOf, printCivRule, tribeOf, tribeTitle, unitAt, villageAt, type Tribe } from './sim/civ';
+import { swatch } from './terrain';
 import { PARAMS, parseProgram, printExpr, printProgram, printRule, type Expr, type Program, type Rule } from './sim/dsl';
 
-const SAVE_KEY = 'inti.save.v3';
+const SAVE_KEY = 'inti.save.v4';
 const PREF_KEY = 'inti.prefs.v1';
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const esc = (x: string) => x.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
@@ -20,7 +23,14 @@ let speed = prefs.speed;
 let paused = false;
 let selected: number | null = core(s).id;
 let follow = true;
-let tab = 'pikiran';
+let tab = 'inti';
+let intiView = 'pikiran';
+let histView = 'semua';
+let kingSel: number | null = null;
+let power: string | null = null;
+let powerCat: PowerCat = 'tanah';
+let brush = 1;
+let lastPaint = -1;
 let ilmuView = 'penemuan';
 let logView = 'penting';
 const cam: Camera = { x: core(s).x, y: core(s).y, z: window.innerWidth < 500 ? 1.5 : 1.8 };
@@ -47,7 +57,7 @@ window.addEventListener('resize', resize);
 resize();
 
 function clampCam() {
-  cam.z = Math.max(0.6, Math.min(3, cam.z));
+  cam.z = Math.max(Math.min(0.6, Math.max(vw / (W * TILE), vh / (H * TILE))), Math.min(3, cam.z));
   const ts = TILE * cam.z, hw = vw / 2 / ts, hh = vh / 2 / ts;
   cam.x = W > hw * 2 ? Math.max(hw, Math.min(W - hw, cam.x)) : W / 2;
   cam.y = H > hh * 2 ? Math.max(hh - 2, Math.min(H - hh + 4, cam.y)) : H / 2;
@@ -59,10 +69,18 @@ const toWorld = (px: number, py: number) => {
 
 const pointers = new Map<number, { x: number; y: number }>();
 let downAt = { x: 0, y: 0, t: 0 }, moved = false, pinch0 = 0, z0 = 1;
+const brushMode = () => !!power && !!powerById(power)?.brush;
+function paint(px: number, py: number) {
+  const p = toWorld(px, py);
+  const i = Math.floor(p.y) * W + Math.floor(p.x);
+  if (i === lastPaint) return;
+  lastPaint = i;
+  applyPower(s, power!, p.x, p.y, brush - 1);
+}
 canvas.addEventListener('pointerdown', (e) => {
   canvas.setPointerCapture(e.pointerId);
   pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-  if (pointers.size === 1) { downAt = { x: e.clientX, y: e.clientY, t: performance.now() }; moved = false; }
+  if (pointers.size === 1) { downAt = { x: e.clientX, y: e.clientY, t: performance.now() }; moved = false; lastPaint = -1; if (brushMode()) paint(e.clientX, e.clientY); }
   if (pointers.size === 2) { const [a, b] = [...pointers.values()]; pinch0 = Math.hypot(a.x - b.x, a.y - b.y); z0 = cam.z; }
 });
 canvas.addEventListener('pointermove', (e) => {
@@ -73,6 +91,9 @@ canvas.addEventListener('pointermove', (e) => {
   if (pointers.size === 2) {
     const [a, b] = [...pointers.values()];
     cam.z = z0 * Math.hypot(a.x - b.x, a.y - b.y) / Math.max(1, pinch0); moved = true;
+    cam.x -= dx / 2 / (TILE * cam.z); cam.y -= dy / 2 / (TILE * cam.z); setFollow(false);
+  } else if (brushMode()) {
+    moved = true; paint(e.clientX, e.clientY);
   } else {
     if (Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > 8) moved = true;
     if (moved) { cam.x -= dx / (TILE * cam.z); cam.y -= dy / (TILE * cam.z); setFollow(false); }
@@ -81,13 +102,18 @@ canvas.addEventListener('pointermove', (e) => {
 });
 canvas.addEventListener('pointerup', (e) => {
   pointers.delete(e.pointerId);
-  if (!moved && pointers.size === 0 && performance.now() - downAt.t < 400) tap(e.clientX, e.clientY);
+  if (!moved && pointers.size === 0 && performance.now() - downAt.t < 400 && !brushMode()) tap(e.clientX, e.clientY);
 });
 canvas.addEventListener('pointercancel', (e) => pointers.delete(e.pointerId));
 canvas.addEventListener('wheel', (e) => { e.preventDefault(); cam.z *= e.deltaY < 0 ? 1.1 : 0.9; clampCam(); }, { passive: false });
 
 function tap(px: number, py: number) {
   const p = toWorld(px, py);
+  if (power) {
+    const msg = applyPower(s, power, p.x, p.y, brush - 1);
+    if (msg) toast(msg);
+    return;
+  }
   let best: Agent | null = null, bd = 1.1;
   for (const a of s.agents) { const d = Math.hypot(a.x - p.x, a.y - p.y); if (d < bd) { bd = d; best = a; } }
   if (best) { selected = best.id; setFollow(true); hideInfo(); return; }
@@ -104,7 +130,26 @@ function showInfo(x: number, y: number) {
   const i = idx(cx, cy);
   let title = '', lines: string[] = [];
   const an = animalAt(s.fauna, x, y, 0.8);
-  if (!s.world.seen[i]) { title = 'Belum dijelajahi'; lines = ['Inti belum pernah melihat tempat ini.']; }
+  const un = unitAt(s.civ, x, y);
+  const vil = villageAt(s.civ, x, y, 1.6);
+  const near = vil && Math.hypot(vil.x - x, vil.y - y) < 1.6;
+  if (un && !an) {
+    const t = tribeOf(s.civ, un.tribe)!;
+    const to = s.civ.villages.find((v) => v.id === un.to);
+    title = un.kind === 'tentara' ? `Pasukan ${tribeTitle(t)}` : un.kind === 'perantau' ? `Perantau ${tribeTitle(t)}` : `Pedagang ${tribeTitle(t)}`;
+    if (un.kind === 'tentara') lines.push(`${Math.round(un.str)} prajurit menuju ${to?.name ?? '?'}. Senjata terbaik: kekuatan ${t.bonus.weapon}.`);
+    else if (un.kind === 'perantau') lines.push(`${un.pop} orang mencari tanah baru untuk desa.`);
+    else lines.push(`Membawa barang ke ${to?.name ?? '?'}. Pedagang juga membawa ilmu (dan kadang penyakit).`);
+  } else if (vil && near && !an) {
+    const t = tribeOf(s.civ, vil.tribe)!;
+    title = `${vil.capital && t.kingdom ? '👑 ' : ''}${vil.name}`;
+    lines.push(`${vil.level === 'kota' ? 'Kota' : 'Desa'} milik ${tribeTitle(t)}. ${Math.round(vil.pop)} jiwa, ${Math.round(vil.soldiers)} prajurit.`);
+    lines.push(`Lumbung ${Math.round(vil.food)} · kayu ${Math.round(vil.wood)} · batu ${Math.round(vil.stone)}${vil.sick > 0.5 ? ` · ${Math.round(vil.sick)} sakit` : ''}.`);
+    lines.push(`Pemimpin ${t.leader.name} (${leaderTraits(t.leader).join(', ')}). ${t.era}${t.faith ? `, memuja ${t.faith}` : ''}.`);
+    const jobs = Object.entries(vil.work).filter(([, v]) => (v ?? 0) > 0.08).sort((a2, b2) => (b2[1] ?? 0) - (a2[1] ?? 0)).map(([k, v]) => `${k} ${Math.round((v ?? 0) * 100)}%`);
+    if (jobs.length) lines.push(`Pekerjaan: ${jobs.join(', ')}.`);
+    if (t.wars.length) lines.push(`Berperang dengan ${t.wars.map((w2) => tribeOf(s.civ, w2)?.name).join(', ')}.`);
+  } else if (!s.world.seen[i] && !vil) { const g = s.world.ground[i]; title = GROUND[g].name; lines = [GROUND[g].desc, 'Inti belum pernah ke sini.']; }
   else if (an) {
     const sp = s.fauna.species[an.sp];
     title = `${sp?.name ?? 'Hewan'}${an.tame ? ' (jinak)' : ''}`;
@@ -124,7 +169,9 @@ function showInfo(x: number, y: number) {
       title = cap(OBJ_NAME[o.t] === 'buah' ? 'semak buah' : OBJ_NAME[o.t] === 'serat' ? 'rumput serat' : OBJ_NAME[o.t]);
       lines.push(`Sisa ${o.amt}.`);
       lines.push(F[`hasil:${o.t}`] ? `Inti tahu ini menghasilkan ${s.items[OBJ_YIELD[o.t]].name}.` : 'Inti belum tahu kegunaannya.');
-    } else { title = g === 2 ? 'Air' : g === 1 ? 'Pasir' : 'Rumput'; lines.push(g === 2 ? 'Tidak bisa diseberangi.' : 'Tanah kosong.'); }
+    } else { title = GROUND[g].name; lines.push(GROUND[g].desc); }
+    if (vil && !st) lines.push(`Wilayah ${tribeTitle(tribeOf(s.civ, vil.tribe)!)} (${vil.name}).`);
+    if (st?.own !== undefined && vil) lines.push(`Milik ${vil.name}, ${tribeTitle(tribeOf(s.civ, vil.tribe)!)}.`);
   }
   const el = $('info');
   el.innerHTML = `<div class="info-head"><b>${esc(title)}</b><button id="info-x" aria-label="Tutup">✕</button></div>${lines.map((l) => `<p>${esc(l)}</p>`).join('')}`;
@@ -152,14 +199,16 @@ $('b-zin').onclick = () => { cam.z *= 1.25; clampCam(); };
 $('b-zout').onclick = () => { cam.z /= 1.25; clampCam(); };
 
 // ───────────── bottom dock
-$('card').onclick = () => openSheet('pikiran');
+$('card').onclick = () => { intiView = 'pikiran'; openSheet('inti'); };
 $('nav').addEventListener('click', (e) => {
   const b = (e.target as HTMLElement).closest('button');
   if (!b) return;
   const t = b.dataset.t!;
+  if (t === 'kuasa') { toggleTray(); return; }
+  closeTray();
   if (!$('sheet').classList.contains('hidden') && tab === t) closeSheet(); else openSheet(t);
 });
-const TITLES: Record<string, string> = { pikiran: 'Pikiran', kode: 'Kode buatan Inti', ilmu: 'Ilmu', jurnal: 'Jurnal', dunia: 'Dunia & pengaturan' };
+const TITLES: Record<string, string> = { inti: 'Inti', kerajaan: 'Suku & kerajaan', spesies: 'Spesies', sejarah: 'Sejarah dunia', dunia: 'Dunia & pengaturan' };
 function openSheet(t: string) {
   tab = t;
   $('sheet').classList.remove('hidden');
@@ -172,10 +221,50 @@ function closeSheet() {
   $('sheet').classList.add('hidden');
   $('sheet').classList.remove('full');
   document.body.classList.remove('sheet-open');
-  $('nav').querySelectorAll('button').forEach((x) => x.classList.remove('on'));
+  $('nav').querySelectorAll('button').forEach((x) => x.classList.toggle('on', (x as HTMLElement).dataset.t === 'kuasa' && !$('tray').classList.contains('hidden')));
   editing = false;
 }
 $('b-close').onclick = closeSheet;
+
+// ───────────── god powers tray
+function toggleTray() { if ($('tray').classList.contains('hidden')) openTray(); else closeTray(); }
+function openTray() {
+  closeSheet(); hideInfo();
+  $('tray').classList.remove('hidden');
+  document.body.classList.add('tray-open');
+  $('nav').querySelectorAll('button').forEach((x) => x.classList.toggle('on', (x as HTMLElement).dataset.t === 'kuasa'));
+  renderTray();
+}
+function closeTray() {
+  $('tray').classList.add('hidden');
+  document.body.classList.remove('tray-open');
+  setPower(null);
+  $('nav').querySelectorAll('button').forEach((x) => x.classList.remove('on'));
+}
+function setPower(id: string | null) {
+  power = id;
+  document.body.classList.toggle('power-on', !!id);
+  const p = id ? powerById(id) : null;
+  $('phint').classList.toggle('hidden', !p);
+  if (p) { $('phint-t').textContent = `${p.icon || '🖌️'} ${p.name} · ${p.brush ? 'usap peta, dua jari untuk geser' : 'ketuk peta'}`; setFollow(false); }
+  if (!$('tray').classList.contains('hidden')) renderTray();
+}
+$('phint-x').onclick = () => setPower(null);
+function renderTray() {
+  $('tray-cats').innerHTML = POWER_CATS.map((c) => `<button data-pc="${c.id}" class="${powerCat === c.id ? 'on' : ''}">${c.name}</button>`).join('');
+  $('tray-chips').innerHTML = POWERS.filter((p) => p.cat === powerCat).map((p) => `<button class="pw${power === p.id ? ' on' : ''}" data-pw="${p.id}">${p.ground !== undefined ? `<img src="${swatch(p.ground)}" alt="">` : `<span class="ic">${p.icon}</span>`}${esc(p.name)}</button>`).join('');
+  const p = power ? powerById(power) : null;
+  $('tray-desc').textContent = p ? p.desc : 'Pilih kuasa, lalu ketuk atau usap peta.';
+  $('brush').innerHTML = p?.brush ? [1, 2, 3].map((n) => `<button data-br="${n}" class="${brush === n ? 'on' : ''}" aria-label="Ukuran ${n}"><i style="width:${4 + n * 4}px;height:${4 + n * 4}px"></i></button>`).join('') : '';
+  $('tray').querySelectorAll<HTMLElement>('[data-pc]').forEach((b) => (b.onclick = () => { powerCat = b.dataset.pc as PowerCat; renderTray(); }));
+  $('tray').querySelectorAll<HTMLElement>('[data-pw]').forEach((b) => (b.onclick = () => setPower(power === b.dataset.pw ? null : b.dataset.pw!)));
+  $('tray').querySelectorAll<HTMLElement>('[data-br]').forEach((b) => (b.onclick = () => { brush = Number(b.dataset.br); renderTray(); }));
+}
+function toast(text: string) {
+  const el = $('news');
+  el.className = 'create'; el.innerHTML = esc(text); el.classList.remove('hidden');
+  newsUntil = performance.now() + 2500;
+}
 
 // drag the handle: up = full height, down = close
 let dragY: number | null = null;
@@ -194,11 +283,17 @@ const IMPORTANT = new Set(['split', 'merge', 'code', 'house', 'create', 'big']);
 let lastEntry = s.log[s.log.length - 1];
 let newsUntil = 0;
 const newsQueue: { who: string; text: string; kind: string }[] = [];
+const BIG_HIST = new Set(['perang', 'kerajaan', 'pecah', 'bersatu', 'bencana', 'zaman', 'suku', 'aliansi', 'damai', 'tuhan']);
+let lastHist = s.hist[s.hist.length - 1];
 function news(now: number) {
   const at = lastEntry ? s.log.lastIndexOf(lastEntry) : -1;
   const fresh = at >= 0 ? s.log.slice(at + 1) : [];
   lastEntry = s.log[s.log.length - 1];
   if (prefs.news !== 'mati') for (const l of fresh) if (prefs.news === 'semua' || IMPORTANT.has(l.kind)) newsQueue.push(l);
+  const ah = lastHist ? s.hist.lastIndexOf(lastHist) : -1;
+  const freshH = ah >= 0 ? s.hist.slice(ah + 1) : s.hist.slice(-1);
+  lastHist = s.hist[s.hist.length - 1];
+  if (prefs.news !== 'mati') for (const h of freshH) if (prefs.news === 'semua' || BIG_HIST.has(h.kind)) newsQueue.push({ who: HIST_ICON[h.kind] ?? '🌍', text: h.text, kind: h.kind === 'perang' ? 'code' : h.kind === 'bencana' ? 'create' : 'house' });
   if (newsQueue.length > 3) newsQueue.splice(0, newsQueue.length - 3);
   const el = $('news');
   if (now > newsUntil) {
@@ -210,7 +305,8 @@ function news(now: number) {
     } else el.classList.add('hidden');
   }
 }
-$('news').onclick = () => { newsUntil = 0; $('news').classList.add('hidden'); openSheet('jurnal'); };
+$('news').onclick = () => { newsUntil = 0; $('news').classList.add('hidden'); openSheet('sejarah'); };
+const HIST_ICON: Record<string, string> = { perang: '⚔️', damai: '🕊️', aliansi: '🤝', kerajaan: '👑', pecah: '💔', bersatu: '🫂', bencana: '🌋', zaman: '⏳', suku: '🏘️', penemuan: '💡', dagang: '🐪', pemimpin: '🧓', hukum: '📜', tuhan: '🙏', hewan: '🐾' };
 
 const clock = (t: number) => { const h = hour({ tick: t } as State); return `${String(Math.floor(h)).padStart(2, '0')}:${String(Math.floor((h % 1) * 60)).padStart(2, '0')}`; };
 
@@ -218,8 +314,8 @@ function selAgent(): Agent { return s.agents.find((a) => a.id === selected) || c
 const color = (a: Agent) => `hsl(${a.hue} 72% 52%)`;
 
 function dock() {
-  $('day').textContent = `Hari ${dayOf(s)}`;
-  $('time').textContent = clock(s.tick);
+  $('day').textContent = `Tahun ${yearOf(s)} · ${seasonName(s)}`;
+  $('time').textContent = `Hari ${dayOf(s)} ${clock(s.tick)}`;
   const a = selAgent();
   $('cd-dot').style.background = `radial-gradient(circle at 50% 50%, #fff 0 22%, ${color(a)} 24%)`;
   $('cd-name').textContent = a.name;
@@ -239,11 +335,11 @@ function refresh(force = false) {
   const now = performance.now();
   if (!force && now - lastRender < 700) return;
   if (editing && !force) return;
-  if (!force && (tab === 'dunia')) return;
+  if (!force && (tab === 'dunia' || tab === 'kerajaan' && kingSel !== null)) return;
   lastRender = now;
   const body = $('body');
   const keep = body.scrollTop;
-  body.innerHTML = tab === 'pikiran' ? viewPikiran() : tab === 'ilmu' ? viewIlmu() : tab === 'kode' ? viewKode() : tab === 'jurnal' ? viewJurnal() : viewDunia();
+  body.innerHTML = tab === 'inti' ? viewInti() : tab === 'kerajaan' ? viewKerajaan() : tab === 'spesies' ? viewSpesies() : tab === 'sejarah' ? viewSejarah() : viewDunia();
   body.scrollTop = force ? 0 : keep;
   bindSheet();
 }
@@ -369,6 +465,78 @@ function viewKode(): string {
   return html;
 }
 
+
+function viewInti(): string {
+  const seg = `<div class="seg">${['pikiran', 'kode', 'ilmu', 'jurnal'].map((v) => `<button data-inv="${v}" class="${intiView === v ? 'on' : ''}">${cap(v)}</button>`).join('')}</div>`;
+  return seg + (intiView === 'kode' ? viewKode() : intiView === 'ilmu' ? viewIlmu() : intiView === 'jurnal' ? viewJurnal() : viewPikiran());
+}
+
+const CULT: [keyof Tribe['culture'], string, string][] = [['agresi', 'Agresif', '#e0505a'], ['dagang', 'Pedagang', '#e8a33a'], ['ilmu', 'Ilmuwan', '#6c8ef0'], ['ekspansi', 'Penjelajah', '#3bb37a'], ['iman', 'Religius', '#b06ad8'], ['rajin', 'Rajin', '#8a7a5a']];
+function viewKerajaan(): string {
+  const alive = s.civ.tribes.filter((t) => t.alive).sort((a, b) => popOf(s.civ, b.id) - popOf(s.civ, a.id));
+  const dead = s.civ.tribes.filter((t) => !t.alive);
+  if (!alive.length) return `<p class="muted">Belum ada suku. Keturunan Inti akan merantau dan mendirikan suku sendiri sejak hari ke-2. Kamu juga bisa menurunkan manusia lewat <b>Kuasa → Kehidupan → Manusia</b>.</p>`;
+  const name = (id: number) => { const t = tribeOf(s.civ, id); return t ? t.name : '?'; };
+  let html = `<p class="muted" style="margin-top:0">Setiap suku punya budaya, pemimpin, ilmu, dan hukum sendiri. Hukum diubah oleh suku itu sendiri dan hanya disahkan kalau terbukti membuat mereka lebih makmur.</p>`;
+  for (const t of alive) {
+    const vs = s.civ.villages.filter((v) => v.tribe === t.id);
+    const open = kingSel === t.id;
+    html += `<div class="tribe" data-king="${t.id}"><div class="top"><span class="flag" style="background:hsl(${t.hue} 60% 45%)"></span><span class="nm">${t.kingdom ? '👑 ' : ''}${esc(tribeTitle(t))}</span><span class="pop">${Math.round(popOf(s.civ, t.id))} jiwa</span></div>
+    <div class="sub">${vs.length} desa · ${esc(t.era)} · ${t.stats.inventions} penemuan · pemimpin ${esc(t.leader.name)} (${esc(leaderTraits(t.leader).join(', '))})${t.faith ? ` · memuja ${esc(t.faith)}` : ''}</div>
+    <div class="chips">${t.wars.map((w) => `<span class="war">⚔️ ${esc(name(w))}</span>`).join('')}${t.allies.map((w) => `<span class="ally">🤝 ${esc(name(w))}</span>`).join('')}${t.bonus.boat ? `<span>⛵ perahu ${esc(t.bonus.boat)}</span>` : ''}${t.livestock ? `<span>🐑 ternak ${esc(s.fauna.species[t.livestock]?.name ?? '')}</span>` : ''}</div>`;
+    if (open) {
+      html += `<div class="bars">${CULT.map(([k, l, c]) => `<span>${l}</span><i><b style="width:${Math.round(t.culture[k] * 100)}%;background:${c}"></b></i>`).join('')}</div>
+      <div class="grid2" style="margin-top:8px">
+        <div class="stat"><span>Kekuatan militer</span><b>${Math.round(powerOf(s.civ, t))}</b></div>
+        <div class="stat"><span>Senjata terbaik</span><b>${t.bonus.weapon}</b></div>
+        <div class="stat"><span>Menang / kalah</span><b>${t.stats.won} / ${t.stats.lost}</b></div>
+        <div class="stat"><span>Puncak penduduk</span><b>${t.stats.peak}</b></div>
+      </div>
+      <h3>Hukum v${t.best.v}${t.trial ? ' <span class="muted">+ sedang diuji</span>' : ''}</h3>
+      ${t.best.rules.map((r) => `<div class="law">${esc(printCivRule(r))}</div>`).join('')}
+      ${t.trial && t.lawLog.length ? `<div class="law trial">Uji: ${esc(t.lawLog[t.lawLog.length - 1].text)}</div>` : ''}
+      ${t.lawLog.length > 1 ? `<p class="muted" style="margin:6px 0 0">Riwayat: ${t.lawLog.slice(-5, -1).reverse().map((l) => esc(l.text)).join(' · ')}</p>` : ''}
+      <h3>Ilmu</h3><div class="items">${t.known.map((k) => s.items[k]).filter((d) => d && !d.base).slice(-16).reverse().map((d) => `<span class="item" title="${esc(propText(d!))}"><span class="dot" style="background:hsl(${d!.hue} 55% 55%)"></span>${esc(d!.name)} <span class="muted">${esc(describeItem(d!))}</span></span>`).join('') || '<span class="muted">Baru bahan dasar.</span>'}</div>
+      <h3>Hubungan</h3><div class="chips">${Object.entries(t.rel).filter(([id]) => tribeOf(s.civ, Number(id))?.alive).sort((a, b) => b[1] - a[1]).map(([id, v]) => `<span class="${v > 40 ? 'ally' : v < -30 ? 'war' : ''}">${esc(name(Number(id)))} ${v > 0 ? '+' : ''}${Math.round(v)}</span>`).join('') || '<span>Belum bertemu suku lain.</span>'}</div>
+      <h3>Desa</h3><ul class="list">${vs.map((v) => `<li><span class="tag">${v.capital ? '👑' : v.level === 'kota' ? '🏰' : '🏠'}</span><span><b>${esc(v.name)}</b> · ${Math.round(v.pop)} jiwa · ${Math.round(v.soldiers)} prajurit${v.sick > 0.5 ? ` · ${Math.round(v.sick)} sakit` : ''}</span></li>`).join('')}</ul>
+      <div class="actions"><button class="btn" data-goto="${t.id}">Lihat di peta</button><button class="btn ghost" data-king="${t.id}">Tutup</button></div>`;
+    }
+    html += `</div>`;
+  }
+  if (dead.length) html += `<h3>Telah runtuh</h3><p class="muted">${dead.map((t) => esc(tribeTitle(t))).join(', ')}</p>`;
+  return html;
+}
+
+function viewSpesies(): string {
+  const c = core(s);
+  const sps = Object.values(s.fauna.species);
+  const count = (id: string) => s.fauna.animals.filter((a) => a.sp === id).length;
+  const sorted = [...sps].sort((a, b) => count(b.id) - count(a.id));
+  return `<p class="muted" style="margin-top:0">Setiap kelahiran mewarisi gen induknya dengan sedikit mutasi. Kalau gennya menjauh, lahirlah spesies baru. Kamu juga bisa menciptakan makhluk lewat Kuasa.</p><ul class="list">${sorted.map((sp) => {
+    const n = count(sp.id);
+    const st = c.mind.hunt[sp.id];
+    const hunt = st ? Object.entries(st).map(([m, r]) => `${m.startsWith('senjata:') ? s.items[m.slice(8)]?.name : m} ${r.w}/${r.n}`).join(', ') : '';
+    const keepers = s.civ.tribes.filter((t) => t.alive && t.livestock === sp.id).map((t) => t.name);
+    const origin = sp.by === 'langit' ? 'Diciptakan dari langit' : sp.parent ? `${sp.bred ? 'Ras ciptaan ' + esc(sp.by) : 'Berevolusi di alam'} dari ${esc(s.fauna.species[sp.parent]?.name ?? '?')}` : 'Spesies asli';
+    return `<li><span class="dot" style="background:hsl(${sp.g.hue} 45% 55%);margin-top:5px"></span><span><b>${esc(sp.name)}</b> <span class="muted">· ${n ? `${n} ekor` : 'punah'}</span><br>${esc(traits(sp.g).join(', '))}<br><span class="muted">${origin}, hari ${sp.born}.${keepers.length ? ` Diternak oleh ${esc(keepers.join(', '))}.` : ''}${hunt ? ' Diburu Inti: ' + esc(hunt) : ''}</span></span></li>`;
+  }).join('')}</ul>`;
+}
+
+const HIST_GROUPS: Record<string, string[] | null> = { semua: null, perang: ['perang', 'damai', 'aliansi', 'pecah', 'bersatu'], bencana: ['bencana'], penemuan: ['penemuan', 'zaman', 'dagang', 'hukum'], bangsa: ['suku', 'kerajaan', 'pemimpin', 'tuhan', 'hewan'] };
+function viewSejarah(): string {
+  const seg = `<div class="seg">${Object.keys(HIST_GROUPS).map((k) => `<button data-hv="${k}" class="${histView === k ? 'on' : ''}">${cap(k)}</button>`).join('')}</div>`;
+  const g = HIST_GROUPS[histView];
+  const rows = [...s.hist].reverse().filter((h) => !g || g.includes(h.kind)).slice(0, 220);
+  let html = seg, yr = -1;
+  for (const h of rows) {
+    const y = Math.floor((h.day - 1) / 8) + 1;
+    if (y !== yr) { if (yr !== -1) html += '</ul>'; html += `<div class="yr">Tahun ${y}</div><ul class="list">`; yr = y; }
+    html += `<li><span class="hk">${HIST_ICON[h.kind] ?? '🌍'}</span><span>${esc(h.text)} <span class="muted">· hari ${h.day}</span></span></li>`;
+  }
+  if (yr !== -1) html += '</ul>'; else html += '<p class="muted">Belum ada catatan.</p>';
+  return html;
+}
+
 function viewJurnal(): string {
   const seg = `<div class="seg"><button data-lv="penting" class="${logView === 'penting' ? 'on' : ''}">Penting</button><button data-lv="semua" class="${logView === 'semua' ? 'on' : ''}">Semua</button></div>`;
   const rows = [...s.log].reverse().filter((l) => logView === 'semua' || IMPORTANT.has(l.kind) || l.kind === 'learn').slice(0, 150);
@@ -378,7 +546,21 @@ function viewJurnal(): string {
 function viewDunia(): string {
   const seen = s.world.seen.filter(Boolean).length;
   const c = core(s);
+  const alive = s.civ.tribes.filter((t) => t.alive);
+  const people = s.civ.villages.reduce((n, v) => n + v.pop, 0);
+  const wars = alive.reduce((n, t) => n + t.wars.length, 0) / 2;
   return `<div class="grid2">
+    <div class="stat"><span>Waktu</span><b>Th ${yearOf(s)} · ${seasonName(s)}</b></div>
+    <div class="stat"><span>Penduduk dunia</span><b>${Math.round(people)}</b></div>
+    <div class="stat"><span>Suku / kerajaan</span><b>${alive.length} / ${alive.filter((t) => t.kingdom).length}</b></div>
+    <div class="stat"><span>Desa / kota</span><b>${s.civ.villages.length} / ${s.civ.villages.filter((v) => v.level === 'kota').length}</b></div>
+    <div class="stat"><span>Perang berlangsung</span><b>${wars}</b></div>
+    <div class="stat"><span>Runtuh</span><b>${s.civ.tribes.length - alive.length}</b></div>
+    <div class="stat"><span>Ciptaan para suku</span><b>${Object.values(s.items).filter((d) => d.by).length}</b></div>
+    <div class="stat"><span>Wabah / api</span><b>${s.nature.outbreaks} / ${s.nature.fire.length}</b></div>
+  </div>
+  <h3>Inti</h3>
+  <div class="grid2">
     <div class="stat"><span>Peta dijelajahi</span><b>${Math.round((seen / (W * H)) * 100)}%</b></div>
     <div class="stat"><span>Benda ditemukan</span><b>${Object.values(s.items).filter((d) => !d.base).length}</b></div>
     <div class="stat"><span>Ciptaan terpasang</span><b>${devices(s).length}</b></div>
@@ -392,8 +574,9 @@ function viewDunia(): string {
   </div>
   <h3>Notifikasi</h3>
   <div class="seg">${(['penting', 'semua', 'mati'] as const).map((v) => `<button data-nv="${v}" class="${prefs.news === v ? 'on' : ''}">${{ penting: 'Penting saja', semua: 'Semua', mati: 'Mati' }[v]}</button>`).join('')}</div>
-  <h3>Cara Inti berkembang</h3>
-  <div class="note">Inti tidak diberi tahu apa pun. Ia belajar dari hadiah (kenyang, tenaga, ilmu baru, bangunan), menemukan benda baru yang sifatnya muncul dari campuran bahan, memasang ciptaannya di dunia, menciptakan konsep dan kebiasaan baru, dan mengubah parameter otaknya sendiri. Semua perubahan diuji dulu, dan hanya yang terbukti lebih baik yang disimpan. Semuanya berjalan offline di HP.</div>
+  <h3>Cara dunia ini berkembang</h3>
+  <div class="note">Kamu adalah kekuatan alam: kamu membentuk tanah, mendatangkan hujan atau bencana, menciptakan makhluk, dan menurunkan manusia, tapi tidak memerintah siapa pun. Keturunan Inti merantau menjadi suku, membangun desa, menemukan bahan dan senjata dari campuran sifat bahan, berdagang, bersekutu, berperang, pecah, dan bersatu. Setiap suku menulis dan menguji hukumnya sendiri.</div>
+  <div class="note" style="margin-top:8px">Inti tidak diberi tahu apa pun. Ia belajar dari hadiah (kenyang, tenaga, ilmu baru, bangunan), menemukan benda baru yang sifatnya muncul dari campuran bahan, memasang ciptaannya di dunia, menciptakan konsep dan kebiasaan baru, dan mengubah parameter otaknya sendiri. Semua perubahan diuji dulu, dan hanya yang terbukti lebih baik yang disimpan. Semuanya berjalan offline di HP.</div>
   <h3>Dunia</h3>
   <p class="muted">Seed ${s.seed}. Tersimpan otomatis di perangkat ini.</p>
   <div class="actions"><button class="btn ghost" id="w-save">Simpan sekarang</button><button class="btn" id="w-new">Dunia baru</button></div>`;
@@ -401,6 +584,20 @@ function viewDunia(): string {
 
 function bindSheet() {
   document.querySelectorAll<HTMLElement>('[data-who]').forEach((b) => (b.onclick = () => { selected = Number(b.dataset.who); setFollow(true); refresh(true); }));
+  document.querySelectorAll<HTMLElement>('[data-inv]').forEach((b) => (b.onclick = () => { intiView = b.dataset.inv!; refresh(true); }));
+  document.querySelectorAll<HTMLElement>('[data-hv]').forEach((b) => (b.onclick = () => { histView = b.dataset.hv!; refresh(true); }));
+  document.querySelectorAll<HTMLElement>('.tribe[data-king], button[data-king]').forEach((b) => (b.onclick = (e) => {
+    if ((e.target as HTMLElement).closest('[data-goto]')) return;
+    if (b.tagName !== 'BUTTON' && kingSel === Number(b.dataset.king)) return;
+    e.stopPropagation();
+    kingSel = kingSel === Number(b.dataset.king) ? null : Number(b.dataset.king); refresh(true);
+  }));
+  document.querySelectorAll<HTMLElement>('[data-goto]').forEach((b) => (b.onclick = () => {
+    const vs = s.civ.villages.filter((v) => v.tribe === Number(b.dataset.goto));
+    const v = vs.find((x) => x.capital) ?? vs[0];
+    if (!v) return;
+    setFollow(false); cam.x = v.x; cam.y = v.y; cam.z = Math.max(cam.z, 1.2); clampCam(); closeSheet(); showInfo(v.x, v.y);
+  }));
   document.querySelectorAll<HTMLElement>('[data-iv]').forEach((b) => (b.onclick = () => { ilmuView = b.dataset.iv!; refresh(true); }));
   document.querySelectorAll<HTMLElement>('[data-lv]').forEach((b) => (b.onclick = () => { logView = b.dataset.lv!; refresh(true); }));
   document.querySelectorAll<HTMLElement>('[data-nv]').forEach((b) => (b.onclick = () => { prefs.news = b.dataset.nv as typeof prefs.news; savePrefs(); refresh(true); }));
@@ -424,7 +621,7 @@ function bindSheet() {
   const nw = document.getElementById('w-new');
   if (nw) nw.onclick = () => {
     if (nw.dataset.sure !== '1') { nw.dataset.sure = '1'; nw.textContent = 'Yakin? Tekan lagi'; return; }
-    s = newGame(); selected = core(s).id; lastEntry = s.log[s.log.length - 1]; save(); setFollow(true); closeSheet();
+    s = newGame(); selected = core(s).id; lastEntry = s.log[s.log.length - 1]; lastHist = s.hist[s.hist.length - 1]; save(); setFollow(true); closeSheet();
   };
   const sv = document.getElementById('w-save');
   if (sv) sv.onclick = () => { save(); sv.textContent = 'Tersimpan ✓'; };

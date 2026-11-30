@@ -1,5 +1,5 @@
 import type { Rng } from './rng';
-import { CX, CY, H, W, idx, inb, walkable, type World } from './world';
+import { CX, CY, GROUND, H, W, idx, inb, walkable, type World } from './world';
 
 /**
  * Animals are not a hand-written list. Each world rolls its own species from a genome, and every
@@ -73,7 +73,7 @@ export interface Fauna { animals: Animal[]; species: Record<string, Species>; ne
 
 export function genFauna(w: World, rng: Rng, day: number): Fauna {
   const f: Fauna = { animals: [], species: {}, nextAnimal: 1 };
-  const nSp = 3 + rng.int(2);
+  const nSp = 6 + rng.int(3);
   const taken = new Set<string>();
   for (let k = 0; k < nSp; k++) {
     const g = randomGenome(rng);
@@ -98,7 +98,7 @@ export function spawn(f: Fauna, sp: string, g: Genome, x: number, y: number, rng
   return { id: f.nextAnimal++, sp, x, y, g, age: rng.int(800), full: 70, tame: false, tx: x, ty: y, mood: 'jalan', cd: 0, follow: 0 };
 }
 
-export const MAX_ANIMALS = 46;
+export const MAX_ANIMALS = 120;
 export const LIFESPAN = 2400 * 9;
 
 export interface Actor { id: number; x: number; y: number; lure?: boolean }
@@ -120,7 +120,7 @@ export function stepFauna(
     if (a.mood === 'terjerat') continue;
     const cell = idx(Math.floor(a.x), Math.floor(a.y));
     // grazing
-    if (w.ground[cell] === 0 && rng.chance(a.tame ? 0.03 : 0.005)) a.full = Math.min(100, a.full + 6);
+    if (GROUND[w.ground[cell]]?.grass && rng.chance(a.tame ? 0.03 : 0.005)) a.full = Math.min(100, a.full + 6);
     // react to the nearest person
     let near: Actor | null = null, nd = Infinity;
     for (const p of actors) { const d = Math.hypot(p.x - a.x, p.y - a.y); if (d < nd) { nd = d; near = p; } }

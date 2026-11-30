@@ -24,6 +24,8 @@ export interface ItemDef {
   toolFor?: ObjType;
   power?: number;
   from?: [string, string];
+  /** who first invented it (a tribe), if not Inti */
+  by?: string;
 }
 
 const P = (o: Partial<Props>): Props => ({ keras: 0, gizi: 0, tajam: 0, panas: 0, cahaya: 0, energi: 0, ...o });
