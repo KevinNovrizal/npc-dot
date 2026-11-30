@@ -24,6 +24,17 @@ ujung yang ditulis tangan, karena dihasilkan secara prosedural dari *seed* dunia
 | Mengubah rumah | Cetak biru rumah berevolusi mengikuti kebutuhan (jumlah klon, barang simpanan). Inti merancang beberapa kandidat, memilih yang terbaik, lalu membongkar/membangun. Dinding di-upgrade saat ia menemukan bahan lebih kuat. |
 | Ngoding sendiri | IntiScript: aturan `JIKA kondisi MAKA aksi`. Inti memutasi kodenya, mengubah pengalaman (nilai Q) menjadi aturan baru, menguji tiap versi selama setengah hari, dan hanya menyimpan versi yang terbukti lebih baik. |
 
+## v2: evolusi yang lebih dalam (offline)
+- **IntiScript v2** adalah bahasa dengan ekspresi bebas (`+ - * < > DAN ATAU BUKAN`, kurung). Inti bisa:
+  - menciptakan **KONSEP**, yaitu ide bernama yang dipakai ulang di aturan lain;
+  - menciptakan **RUTIN**, yaitu kebiasaan baru yang dirangkai dari urutan aksi yang terbukti memberi hasil baik;
+  - **ATUR**: mengubah parameter otaknya sendiri, seperti rasa ingin tahu, kecepatan belajar, keacakan, dan bobot setiap dorongan.
+- Nama benda apa pun yang ia temukan otomatis menjadi kata baru yang bisa dipakai di kodenya.
+- Kode diubah dengan *genetic programming* (mutasi pohon ekspresi, abstraksi, dan persilangan saat klon menyatu), lalu diuji setiap seperempat hari.
+- **Benda punya sifat** (keras, gizi, tajam, panas, cahaya, energi). Jenis benda (makanan, alat, bahan, perangkat, gulungan) muncul dari sifatnya, bukan dari daftar tetap.
+- **Perangkat** bisa dipasang Inti di dunia. Efeknya nyata dan berasal dari sifatnya: menerangi malam, mempercepat kerja, atau menghasilkan makanan.
+- Batasnya: Inti tidak menulis kode program (JavaScript) baru. Ia menulis dan mengubah programnya sendiri dalam bahasa yang dijalankan dengan aman di dalam game, dan bahasa itu sudah cukup untuk membuat perilaku, konsep, dan kebiasaan yang tidak pernah ditulis tangan.
+
 ## Contoh IntiScript
 ```
 JIKA kenyang < 25 MAKA makan

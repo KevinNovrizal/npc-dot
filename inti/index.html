@@ -3,38 +3,52 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
-    <meta name="theme-color" content="#2c3340" />
+    <meta name="theme-color" content="#20262f" />
     <meta name="description" content="INTI: satu makhluk yang belajar sendiri, membelah diri, menyatu kembali, membangun rumah, dan menulis kodenya sendiri." />
     <link rel="icon" type="image/png" href="./icon-192.png" />
     <title>INTI</title>
   </head>
   <body>
     <canvas id="view"></canvas>
-    <div id="hud">
-      <div class="clock"><b id="day">Hari 1</b><span id="time">07:00</span></div>
-      <div class="chips">
-        <span class="chip" title="Ilmu">🧠 <b id="c-ilmu">0</b></span>
-        <span class="chip" title="Versi kode">⌨️ v<b id="c-kode">1</b></span>
-        <span class="chip" title="Jumlah diri">🧬 <b id="c-diri">1</b></span>
+
+    <header id="top">
+      <div class="pill clock"><b id="day">Hari 1</b><span id="time">07:00</span></div>
+      <div class="pill play">
+        <button id="b-pause" aria-label="Jeda">⏸</button>
+        <button id="b-speed" aria-label="Kecepatan">1×</button>
       </div>
-      <div class="speed" id="speed">
-        <button data-s="0">⏸</button><button data-s="1" class="on">1×</button><button data-s="4">4×</button><button data-s="12">12×</button><button data-s="40">40×</button>
-      </div>
+    </header>
+    <div id="news" class="hidden" role="status"></div>
+
+    <div id="fabs">
+      <button id="b-zin" aria-label="Perbesar">＋</button>
+      <button id="b-zout" aria-label="Perkecil">－</button>
+      <button id="b-follow" aria-label="Ikuti" class="on">◎</button>
     </div>
-    <div id="toasts"></div>
-    <div id="bar">
-      <button id="b-mind" class="primary">🧠 Pikiran</button>
-      <button id="b-split">✂️ Belah</button>
-      <button id="b-merge">🫂 Satukan</button>
-      <button id="b-follow">🎯 Ikuti</button>
-    </div>
-    <div id="sheet" class="hidden">
-      <div class="grip" id="grip"></div>
-      <div class="tabs" id="tabs">
-        <button data-t="status" class="on">Status</button><button data-t="ilmu">Ilmu</button><button data-t="kode">Kode</button><button data-t="jurnal">Jurnal</button><button data-t="dunia">Dunia</button>
-      </div>
+
+    <footer id="dock">
+      <button id="card" class="card" aria-label="Buka pikiran">
+        <span class="avatar" id="cd-dot"></span>
+        <span class="txt">
+          <span class="nm"><b id="cd-name">Inti</b><span id="cd-meta" class="meta"></span></span>
+          <span class="doing" id="cd-doing">berpikir</span>
+          <span class="mini"><i id="cd-k"></i><i id="cd-t"></i></span>
+        </span>
+      </button>
+      <nav id="nav">
+        <button data-t="pikiran"><span>🧠</span>Pikiran</button>
+        <button data-t="kode"><span>⌨️</span>Kode</button>
+        <button data-t="ilmu"><span>📚</span>Ilmu</button>
+        <button data-t="jurnal"><span>📜</span>Jurnal</button>
+        <button data-t="dunia"><span>⚙️</span>Dunia</button>
+      </nav>
+    </footer>
+
+    <section id="sheet" class="hidden" aria-modal="true">
+      <div class="handle" id="handle"><i></i></div>
+      <div class="sheet-head"><h2 id="sheet-title">Pikiran</h2><button id="b-close" aria-label="Tutup">✕</button></div>
       <div class="body" id="body"></div>
-    </div>
+    </section>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

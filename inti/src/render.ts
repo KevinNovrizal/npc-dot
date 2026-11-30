@@ -1,13 +1,14 @@
 import { H, W, idx, type ObjType } from './sim/world';
 import { hash } from './sim/rng';
-import { hour, type Agent, type State } from './sim/sim';
+import { deviceEffects } from './sim/items';
+import { devices, hour, type Agent, type State } from './sim/sim';
 
 export interface Camera { x: number; y: number; z: number }
 export const TILE = 28;
 
 const ICON: Record<string, string> = {
   makan: '🍓', tidur: '💤', jelajah: '🧭', 'kumpul pohon': '🪓', 'kumpul batu': '⛏️', 'kumpul serat': '🌾', 'kumpul buah': '🍓',
-  'kumpul liat': '🟤', 'kumpul kristal': '💎', eksperimen: '⚗️', buat: '🔨', bangun: '🧱', simpan: '📦', tanam: '🌱', baca: '📜', pulang: '↩️',
+  'kumpul liat': '🟤', 'kumpul kristal': '💎', eksperimen: '⚗️', buat: '🔨', bangun: '🧱', simpan: '📦', tanam: '🌱', baca: '📜', pasang: '✨', pulang: '↩️',
 };
 
 function matColor(s: State, mat: string): string {
@@ -49,6 +50,17 @@ export function draw(ctx: CanvasRenderingContext2D, s: State, cam: Camera, vw: n
         ctx.fillStyle = '#6aa85a'; ctx.beginPath(); ctx.arc(x + 0.5, y + 0.5, 0.08 + st.crop * 0.27, 0, 7); ctx.fill();
         if (st.crop >= 1) { ctx.fillStyle = '#e0505a'; for (const [a, b] of [[0.38, 0.42], [0.6, 0.48], [0.47, 0.64]]) { ctx.beginPath(); ctx.arc(x + a, y + b, 0.07, 0, 7); ctx.fill(); } }
       }
+      continue;
+    }
+    if (st.t === 'device') {
+      const d = s.items[st.mat];
+      const hue = d ? d.hue : 200;
+      const pulse = 0.5 + Math.sin(t / 500 + x) * 0.2;
+      ctx.fillStyle = `hsla(${hue} 80% 60% / ${0.25 * pulse})`; ctx.beginPath(); ctx.arc(x + 0.5, y + 0.5, 0.55, 0, 7); ctx.fill();
+      ctx.fillStyle = '#3b4252'; rr(ctx, x + 0.2, y + 0.55, 0.6, 0.3, 0.08); ctx.fill();
+      ctx.fillStyle = `hsl(${hue} 70% 58%)`;
+      ctx.beginPath(); ctx.moveTo(x + 0.5, y + 0.1); ctx.lineTo(x + 0.78, y + 0.6); ctx.lineTo(x + 0.22, y + 0.6); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.8)'; ctx.beginPath(); ctx.arc(x + 0.5, y + 0.42, 0.08, 0, 7); ctx.fill();
       continue;
     }
     ctx.fillStyle = '#f1e6d3';
@@ -103,6 +115,17 @@ export function draw(ctx: CanvasRenderingContext2D, s: State, cam: Camera, vw: n
   if (dark > 0) {
     ctx.fillStyle = `rgba(22,30,72,${0.38 * dark})`;
     ctx.fillRect(0, 0, vw, vh);
+    // inventions that give light glow through the night
+    ctx.globalCompositeOperation = 'lighter';
+    for (const { i, d } of devices(s)) {
+      const L = deviceEffects(d).light;
+      if (!L) continue;
+      const X = vw / 2 + ((i % W) + 0.5 - cam.x) * ts, Y = vh / 2 + (((i / W) | 0) + 0.5 - cam.y) * ts;
+      const g = ctx.createRadialGradient(X, Y, 0, X, Y, L * ts);
+      g.addColorStop(0, `rgba(255,214,140,${0.35 * dark})`); g.addColorStop(1, 'rgba(255,214,140,0)');
+      ctx.fillStyle = g; ctx.fillRect(X - L * ts, Y - L * ts, L * ts * 2, L * ts * 2);
+    }
+    ctx.globalCompositeOperation = 'source-over';
   }
   // labels in screen space (crisp text)
   const sx = (x: number) => vw / 2 + (x - cam.x) * ts, sy = (y: number) => vh / 2 + (y - cam.y) * ts;

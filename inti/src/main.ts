@@ -2,29 +2,36 @@ import './styles.css';
 import { draw, TILE, type Camera } from './render';
 import { H, W } from './sim/world';
 import {
-  canSplit, core, dayOf, deserialize, hour, newGame, recall, serialize, split, step, taskLabel, teach,
+  canSplit, core, dayOf, deserialize, devices, hour, newGame, recall, serialize, split, step, taskLabel, teach,
   type Agent, type State,
 } from './sim/sim';
-import { describe as describeItem } from './sim/items';
-import { parseProgram, printRule, type Program } from './sim/dsl';
+import { describe as describeItem, propText } from './sim/items';
+import { PARAMS, parseProgram, printExpr, printProgram, printRule, type Expr, type Program, type Rule } from './sim/dsl';
 
-const SAVE_KEY = 'inti.save.v1';
+const SAVE_KEY = 'inti.save.v2';
+const PREF_KEY = 'inti.prefs.v1';
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const esc = (x: string) => x.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 
+const prefs = loadPrefs();
 let s: State = load() || newGame();
-let speed = 1;
+let speed = prefs.speed;
+let paused = false;
 let selected: number | null = core(s).id;
 let follow = true;
-let tab = 'status';
-const cam: Camera = { x: core(s).x, y: core(s).y, z: 1.4 };
+let tab = 'pikiran';
+let ilmuView = 'penemuan';
+let logView = 'penting';
+const cam: Camera = { x: core(s).x, y: core(s).y, z: window.innerWidth < 500 ? 1.5 : 1.8 };
 
+function loadPrefs(): { speed: number; news: 'penting' | 'semua' | 'mati' } {
+  try { return { speed: 1, news: 'penting', ...JSON.parse(localStorage.getItem(PREF_KEY) || '{}') }; } catch { return { speed: 1, news: 'penting' }; }
+}
+function savePrefs() { try { localStorage.setItem(PREF_KEY, JSON.stringify({ ...prefs, speed })); } catch { /* ignore */ } }
 function load(): State | null {
   try { const t = localStorage.getItem(SAVE_KEY); return t ? deserialize(t) : null; } catch { return null; }
 }
-function save() {
-  try { localStorage.setItem(SAVE_KEY, serialize(s)); } catch { /* storage full or blocked */ }
-}
+function save() { try { localStorage.setItem(SAVE_KEY, serialize(s)); } catch { /* storage full or blocked */ } }
 
 // ───────────── canvas + camera
 const canvas = $<HTMLCanvasElement>('view');
@@ -38,12 +45,12 @@ function resize() {
 window.addEventListener('resize', resize);
 resize();
 
-const clampCam = () => {
-  cam.z = Math.max(0.5, Math.min(3, cam.z));
+function clampCam() {
+  cam.z = Math.max(0.6, Math.min(3, cam.z));
   const ts = TILE * cam.z, hw = vw / 2 / ts, hh = vh / 2 / ts;
   cam.x = W > hw * 2 ? Math.max(hw, Math.min(W - hw, cam.x)) : W / 2;
-  cam.y = H > hh * 2 ? Math.max(hh - 2, Math.min(H - hh + 2, cam.y)) : H / 2;
-};
+  cam.y = H > hh * 2 ? Math.max(hh - 2, Math.min(H - hh + 4, cam.y)) : H / 2;
+}
 const toWorld = (px: number, py: number) => {
   const ts = TILE * cam.z;
   return { x: cam.x + (px - vw / 2) / ts, y: cam.y + (py - vh / 2) / ts };
@@ -66,83 +73,120 @@ canvas.addEventListener('pointermove', (e) => {
     const [a, b] = [...pointers.values()];
     cam.z = z0 * Math.hypot(a.x - b.x, a.y - b.y) / Math.max(1, pinch0); moved = true;
   } else {
-    if (Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > 6) moved = true;
+    if (Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > 8) moved = true;
     if (moved) { cam.x -= dx / (TILE * cam.z); cam.y -= dy / (TILE * cam.z); setFollow(false); }
   }
   clampCam();
 });
-const up = (e: PointerEvent) => {
+canvas.addEventListener('pointerup', (e) => {
   pointers.delete(e.pointerId);
   if (!moved && pointers.size === 0 && performance.now() - downAt.t < 400) tap(e.clientX, e.clientY);
-};
-canvas.addEventListener('pointerup', up);
+});
 canvas.addEventListener('pointercancel', (e) => pointers.delete(e.pointerId));
 canvas.addEventListener('wheel', (e) => { e.preventDefault(); cam.z *= e.deltaY < 0 ? 1.1 : 0.9; clampCam(); }, { passive: false });
 
 function tap(px: number, py: number) {
   const p = toWorld(px, py);
-  let best: Agent | null = null, bd = 0.9;
+  let best: Agent | null = null, bd = 1.1;
   for (const a of s.agents) { const d = Math.hypot(a.x - p.x, a.y - p.y); if (d < bd) { bd = d; best = a; } }
-  if (best) { selected = best.id; setFollow(true); openSheet('status'); }
+  if (best) { selected = best.id; setFollow(true); }
+  else if (!$('sheet').classList.contains('hidden')) closeSheet();
 }
 
-// ───────────── HUD + controls
-$('speed').addEventListener('click', (e) => {
+// ───────────── top bar, fabs
+const SPEEDS = [1, 3, 10, 30];
+function renderPlay() {
+  $('b-pause').textContent = paused ? '▶' : '⏸';
+  $('b-speed').textContent = `${speed}×`;
+}
+$('b-pause').onclick = () => { paused = !paused; renderPlay(); };
+$('b-speed').onclick = () => { speed = SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.length] || 1; paused = false; savePrefs(); renderPlay(); };
+if (!SPEEDS.includes(speed)) speed = 1;
+renderPlay();
+function setFollow(v: boolean) { follow = v; $('b-follow').classList.toggle('on', v); }
+$('b-follow').onclick = () => { if (!s.agents.some((a) => a.id === selected)) selected = core(s).id; setFollow(true); };
+$('b-zin').onclick = () => { cam.z *= 1.25; clampCam(); };
+$('b-zout').onclick = () => { cam.z /= 1.25; clampCam(); };
+
+// ───────────── bottom dock
+$('card').onclick = () => openSheet('pikiran');
+$('nav').addEventListener('click', (e) => {
   const b = (e.target as HTMLElement).closest('button');
   if (!b) return;
-  speed = Number(b.dataset.s);
-  $('speed').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+  const t = b.dataset.t!;
+  if (!$('sheet').classList.contains('hidden') && tab === t) closeSheet(); else openSheet(t);
 });
-function setFollow(v: boolean) { follow = v; $('b-follow').classList.toggle('on', v); }
-$('b-follow').onclick = () => { if (!selected || !s.agents.some((a) => a.id === selected)) selected = core(s).id; setFollow(!follow); };
-$('b-split').onclick = () => { const c = split(s, true); if (c) { selected = c.id; refresh(true); } };
-$('b-merge').onclick = () => { recall(s); refresh(true); };
-$('b-mind').onclick = () => ($('sheet').classList.contains('hidden') ? openSheet(tab) : closeSheet());
-$('grip').onclick = closeSheet;
-$('tabs').addEventListener('click', (e) => {
-  const b = (e.target as HTMLElement).closest('button');
-  if (b) openSheet(b.dataset.t!);
-});
+const TITLES: Record<string, string> = { pikiran: 'Pikiran', kode: 'Kode buatan Inti', ilmu: 'Ilmu', jurnal: 'Jurnal', dunia: 'Dunia & pengaturan' };
 function openSheet(t: string) {
   tab = t;
   $('sheet').classList.remove('hidden');
-  $('tabs').querySelectorAll('button').forEach((x) => x.classList.toggle('on', (x as HTMLElement).dataset.t === t));
+  document.body.classList.add('sheet-open');
+  $('sheet-title').textContent = TITLES[t];
+  $('nav').querySelectorAll('button').forEach((x) => x.classList.toggle('on', (x as HTMLElement).dataset.t === t));
   refresh(true);
 }
-function closeSheet() { $('sheet').classList.add('hidden'); }
+function closeSheet() {
+  $('sheet').classList.add('hidden');
+  $('sheet').classList.remove('full');
+  document.body.classList.remove('sheet-open');
+  $('nav').querySelectorAll('button').forEach((x) => x.classList.remove('on'));
+  editing = false;
+}
+$('b-close').onclick = closeSheet;
 
-// ───────────── toasts from the journal
+// drag the handle: up = full height, down = close
+let dragY: number | null = null;
+$('handle').addEventListener('pointerdown', (e) => { dragY = e.clientY; $('handle').setPointerCapture(e.pointerId); });
+$('handle').addEventListener('pointerup', (e) => {
+  if (dragY === null) return;
+  const dy = e.clientY - dragY; dragY = null;
+  const sh = $('sheet');
+  if (dy < -30) sh.classList.add('full');
+  else if (dy > 30) { if (sh.classList.contains('full')) sh.classList.remove('full'); else closeSheet(); }
+  else sh.classList.toggle('full');
+});
+
+// ───────────── news line (one at a time, calm)
+const IMPORTANT = new Set(['split', 'merge', 'code', 'house', 'create', 'big']);
 let lastEntry = s.log[s.log.length - 1];
-function toasts() {
-  const box = $('toasts');
+let newsUntil = 0;
+const newsQueue: { who: string; text: string; kind: string }[] = [];
+function news(now: number) {
   const at = lastEntry ? s.log.lastIndexOf(lastEntry) : -1;
   const fresh = at >= 0 ? s.log.slice(at + 1) : [];
   lastEntry = s.log[s.log.length - 1];
-  for (const l of fresh.slice(-3)) {
-    if (!['split', 'merge', 'code', 'house', 'learn', 'big'].includes(l.kind)) continue;
-    const el = document.createElement('div');
-    el.className = `toast ${l.kind}`;
-    el.innerHTML = `<b>${esc(l.who)}</b> ${esc(l.text)}`;
-    box.prepend(el);
-    while (box.children.length > 3) box.lastChild!.remove();
-    setTimeout(() => el.classList.add('out'), 4200);
-    setTimeout(() => el.remove(), 4800);
+  if (prefs.news !== 'mati') for (const l of fresh) if (prefs.news === 'semua' || IMPORTANT.has(l.kind)) newsQueue.push(l);
+  if (newsQueue.length > 3) newsQueue.splice(0, newsQueue.length - 3);
+  const el = $('news');
+  if (now > newsUntil) {
+    const n = newsQueue.shift();
+    if (n) {
+      el.className = n.kind;
+      el.innerHTML = `<b>${esc(n.who)}</b> · ${esc(n.text)}`;
+      newsUntil = now + 4500;
+    } else el.classList.add('hidden');
   }
 }
+$('news').onclick = () => { newsUntil = 0; $('news').classList.add('hidden'); openSheet('jurnal'); };
 
 const clock = (t: number) => { const h = hour({ tick: t } as State); return `${String(Math.floor(h)).padStart(2, '0')}:${String(Math.floor((h % 1) * 60)).padStart(2, '0')}`; };
 
-function hud() {
-  const c = core(s);
-  $('toasts').style.top = `${$('hud').getBoundingClientRect().bottom + 8}px`;
+function selAgent(): Agent { return s.agents.find((a) => a.id === selected) || core(s); }
+const color = (a: Agent) => `hsl(${a.hue} 72% 52%)`;
+
+function dock() {
   $('day').textContent = `Hari ${dayOf(s)}`;
   $('time').textContent = clock(s.tick);
-  $('c-ilmu').textContent = String(Object.keys(c.mind.facts).length);
-  $('c-kode').textContent = String(c.mind.champion.version);
-  $('c-diri').textContent = String(s.agents.length);
-  ($('b-split') as HTMLButtonElement).disabled = !canSplit(s);
-  ($('b-merge') as HTMLButtonElement).disabled = s.agents.length < 2;
+  const a = selAgent();
+  $('cd-dot').style.background = `radial-gradient(circle at 50% 50%, #fff 0 22%, ${color(a)} 24%)`;
+  $('cd-name').textContent = a.name;
+  const c = core(s);
+  $('cd-meta').textContent = `${a.clone ? a.role : `${Object.keys(c.mind.facts).length} ilmu · kode v${c.mind.champion.version}`}${s.agents.length > 1 ? ` · ${s.agents.length} diri` : ''}`;
+  $('cd-doing').textContent = `${cap(taskLabel(a))}${a.task?.why ? ` · ${a.task.why}` : ''}`;
+  $('cd-k').style.cssText = `--v:${a.kenyang}%;--c:#f97366`;
+  $('cd-t').style.cssText = `--v:${a.tenaga}%;--c:#60a5fa`;
 }
+const cap = (x: string) => x ? x[0].toUpperCase() + x.slice(1) : x;
 
 // ───────────── sheet content
 let lastRender = 0;
@@ -150,84 +194,106 @@ let editing = false;
 function refresh(force = false) {
   if ($('sheet').classList.contains('hidden')) return;
   const now = performance.now();
-  if (!force && now - lastRender < 500) return;
-  if (tab === 'kode' && editing && !force) return;
+  if (!force && now - lastRender < 700) return;
+  if (editing && !force) return;
+  if (!force && (tab === 'dunia')) return;
   lastRender = now;
   const body = $('body');
-  const keepScroll = body.scrollTop;
-  body.innerHTML = tab === 'status' ? viewStatus() : tab === 'ilmu' ? viewIlmu() : tab === 'kode' ? viewKode() : tab === 'jurnal' ? viewJurnal() : viewDunia();
-  body.scrollTop = force ? 0 : keepScroll;
+  const keep = body.scrollTop;
+  body.innerHTML = tab === 'pikiran' ? viewPikiran() : tab === 'ilmu' ? viewIlmu() : tab === 'kode' ? viewKode() : tab === 'jurnal' ? viewJurnal() : viewDunia();
+  body.scrollTop = force ? 0 : keep;
   bindSheet();
 }
 
-function selAgent(): Agent {
-  return s.agents.find((a) => a.id === selected) || core(s);
-}
-
 function who(): string {
-  return `<div class="who">${s.agents.map((a) => `<button data-who="${a.id}" class="${a.id === selAgent().id ? 'on' : ''}"><span class="dot" style="background:hsl(${a.hue} 72% 52%)"></span>${esc(a.name)}</button>`).join('')}</div>`;
+  if (s.agents.length < 2) return '';
+  return `<div class="who">${s.agents.map((a) => `<button data-who="${a.id}" class="${a.id === selAgent().id ? 'on' : ''}"><span class="dot" style="background:${color(a)}"></span>${esc(a.name)}</button>`).join('')}</div>`;
 }
-
-function bar(label: string, v: number, color: string) {
-  return `<div class="row"><span>${label}</span><span>${Math.round(v)}</span></div><div class="bar"><i style="width:${v}%;background:${color}"></i></div>`;
-}
-
+const meter = (label: string, v: number, c: string) => `<div class="meter"><div class="row"><span>${label}</span><b>${Math.round(v)}</b></div><div class="bar"><i style="width:${v}%;background:${c}"></i></div></div>`;
 function itemChip(id: string, n: number) {
   const d = s.items[id];
   if (!d) return '';
-  return `<span class="item" title="${esc(describeItem(d))}"><span class="dot" style="background:hsl(${d.hue} 55% 55%)"></span>${esc(d.name)} ×${n}</span>`;
+  return `<span class="item" title="${esc(propText(d))}"><span class="dot" style="background:hsl(${d.hue} 55% 55%)"></span>${esc(d.name)} ×${n}</span>`;
 }
 
-function viewStatus(): string {
+function viewPikiran(): string {
   const a = selAgent();
   const m = a.mind;
-  const inv = Object.entries(a.inv).map(([k, n]) => itemChip(k, n)).join('') || '<span class="muted">kosong</span>';
-  const chest = Object.entries(s.chest).map(([k, n]) => itemChip(k, n)).join('') || '<span class="muted">kosong</span>';
-  const role = a.clone ? `Klon · ${a.role}` : 'Inti utama';
+  const inv = Object.entries(a.inv).map(([k, n]) => itemChip(k, n)).join('') || '<span class="muted">Tidak membawa apa-apa.</span>';
+  const chest = Object.entries(s.chest).map(([k, n]) => itemChip(k, n)).join('') || '<span class="muted">Kosong.</span>';
   return `${who()}
-  <div class="row"><b>${esc(a.name)}</b><span class="muted">${role}</span></div>
-  <p style="margin:6px 0 10px">Sedang <b>${esc(taskLabel(a))}</b>${a.task?.why ? ` <span class="muted">· ${esc(a.task.why)}</span>` : ''}</p>
-  ${bar('Kenyang', a.kenyang, '#f97366')}${bar('Tenaga', a.tenaga, '#60a5fa')}
+  <div class="box"><div class="muted">${a.clone ? `Klon ${esc(a.role || '')}, akan menyatu kembali sore nanti` : 'Inti utama'}</div>
+  <p style="font-size:16px;margin:4px 0 2px"><b>${esc(cap(taskLabel(a)))}</b></p>
+  <div class="muted">${a.task?.why ? `Alasan: ${esc(a.task.why)}` : ''}</div></div>
+  ${meter('Kenyang', a.kenyang, '#f97366')}${meter('Tenaga', a.tenaga, '#60a5fa')}
   <div class="grid2">
-    <div class="stat"><span class="muted">Ilmu</span><b>${Object.keys(m.facts).length}</b></div>
-    <div class="stat"><span class="muted">Keputusan</span><b>${m.decisions}</b></div>
-    <div class="stat"><span class="muted">Kode yang dijalankan</span><b>v${m.champion.version}${m.epoch.trial ? '<span class="muted"> + uji coba</span>' : ''}</b></div>
-    <div class="stat"><span class="muted">Hadiah terakhir</span><b>${a.lastR.toFixed(2)}</b></div>
+    <div class="stat"><span>Ilmu</span><b>${Object.keys(m.facts).length}</b></div>
+    <div class="stat"><span>Kode</span><b>v${m.champion.version}${m.epoch.trial ? ' <span class="muted">+ uji</span>' : ''}</b></div>
+    <div class="stat"><span>Keputusan diambil</span><b>${m.decisions}</b></div>
+    <div class="stat"><span>Hadiah terakhir</span><b>${a.lastR >= 0 ? '+' : ''}${a.lastR.toFixed(2)}</b></div>
   </div>
+  <div class="actions">
+    <button class="btn" id="b-split" ${canSplit(s) ? '' : 'disabled'}>✂️ Belah diri</button>
+    <button class="btn ghost" id="b-merge" ${s.agents.length > 1 ? '' : 'disabled'}>🫂 Satukan semua</button>
+  </div>
+  <p class="muted">Inti juga membelah dan menyatu sendiri kalau ia merasa perlu.</p>
   <h3>Dibawa</h3><div class="items">${inv}</div>
   <h3>Simpanan rumah</h3><div class="items">${chest}</div>`;
 }
 
-const KIND_LABEL: Record<string, string> = { alam: 'alam', resep: 'resep', gagal: 'gagal', alat: 'alat', rumah: 'rumah', kode: 'kode', peta: 'peta', diri: 'diri' };
+const KIND_LABEL: Record<string, string> = { resep: 'Resep', cipta: 'Ciptaan', alam: 'Alam', alat: 'Alat', rumah: 'Rumah', kode: 'Kode', diri: 'Diri', peta: 'Peta', gagal: 'Gagal' };
 function viewIlmu(): string {
   const c = core(s);
   const facts = Object.values(c.mind.facts).filter((f) => !f.id.startsWith('punya:'));
   const inventions = Object.values(s.items).filter((d) => !d.base && Object.values(c.mind.tried).includes(d.id));
-  const groups = ['resep', 'alam', 'alat', 'rumah', 'kode', 'diri', 'peta', 'gagal'];
-  let html = `<p class="muted" style="margin-top:0">Semua yang diketahui Inti, termasuk yang dibawa pulang oleh klon. Setiap ilmu baru memberi hadiah ke otaknya, jadi ia terus mencari.</p>`;
-  html += `<h3>Penemuan (${inventions.length})</h3><div class="items">${inventions.map((d) => `<span class="item"><span class="dot" style="background:hsl(${d.hue} 55% 55%)"></span>${esc(d.name)} <span class="muted">${esc(describeItem(d))} · t${d.tier}</span></span>`).join('') || '<span class="muted">belum ada; Inti perlu bereksperimen</span>'}</div>`;
-  for (const g of groups) {
+  const seg = `<div class="seg">${['penemuan', 'fakta', 'gagal'].map((v) => `<button data-iv="${v}" class="${ilmuView === v ? 'on' : ''}">${{ penemuan: `Penemuan (${inventions.length})`, fakta: 'Fakta', gagal: 'Percobaan gagal' }[v]}</button>`).join('')}</div>`;
+  if (ilmuView === 'penemuan') {
+    if (!inventions.length) return seg + '<p class="muted">Belum ada. Inti perlu bereksperimen dulu dengan menggabungkan benda.</p>';
+    const placed = new Set(devices(s).map((x) => x.d.id));
+    return seg + `<ul class="list">${[...inventions].reverse().map((d) => `<li><span class="dot" style="background:hsl(${d.hue} 55% 55%);margin-top:5px"></span><span><b>${esc(d.name)}</b> <span class="muted">· tingkat ${d.tier}${placed.has(d.id) ? ' · terpasang' : ''}</span><br>${esc(describeItem(d))}<br><span class="muted">${esc(propText(d))}${d.from ? ` · dari ${esc(s.items[d.from[0]]?.name ?? '?')} + ${esc(s.items[d.from[1]]?.name ?? '?')}` : ''}</span></span></li>`).join('')}</ul>`;
+  }
+  const want = ilmuView === 'gagal' ? ['gagal'] : ['cipta', 'resep', 'alam', 'alat', 'rumah', 'kode', 'diri', 'peta'];
+  let html = seg;
+  for (const g of want) {
     const fs = facts.filter((f) => f.kind === g).reverse();
     if (!fs.length) continue;
-    html += `<h3>${KIND_LABEL[g]} (${fs.length})</h3><ul class="facts">${fs.slice(0, g === 'gagal' ? 12 : 60).map((f) => `<li><span class="k">H${f.day}</span><span>${esc(f.text)} <span class="muted">· ${esc(f.by)}</span></span></li>`).join('')}</ul>`;
+    if (ilmuView !== 'gagal') html += `<h3>${KIND_LABEL[g]} (${fs.length})</h3>`;
+    html += `<ul class="list">${fs.slice(0, 80).map((f) => `<li><span class="tag">H${f.day}</span><span>${esc(f.text)} <span class="muted">· ${esc(f.by)}</span></span></li>`).join('')}</ul>`;
   }
   return html;
 }
 
-function hl(line: string): string {
-  return esc(line)
-    .replace(/\b(JIKA|MAKA|DAN|selalu)\b/g, '<span class="kw">$1</span>')
-    .replace(/(MAKA<\/span> )(.+)$/, '$1<span class="act">$2</span>')
-    .replace(/(&lt;|&gt;) (\d+)/g, '$1 <span class="num">$2</span>');
+// plain-language reading of Inti's code
+const VAR_SAY: Record<string, string> = { malam: 'sedang malam', terang: 'tempatnya terang', klon: 'jumlah klon', barang: 'barang bawaan', penemuan: 'jumlah penemuan', hari: 'hari ke' };
+function say(e: Expr): string {
+  switch (e.k) {
+    case 'num': return String(Math.round(e.v * 100) / 100);
+    case 'true': return 'selalu';
+    case 'var': return VAR_SAY[e.name] ?? e.name.replace(/_/g, ' ');
+    case 'not': return `tidak ${say(e.a)}`;
+    case 'and': return `${say(e.a)} dan ${say(e.b)}`;
+    case 'or': return `${say(e.a)} atau ${say(e.b)}`;
+    case 'cmp': return `${say(e.a)} ${e.op === '<' ? 'kurang dari' : 'lebih dari'} ${say(e.b)}`;
+    case 'bin': return `(${say(e.a)} ${e.op === '+' ? 'ditambah' : e.op === '-' ? 'dikurangi' : 'dikali'} ${say(e.b)})`;
+  }
 }
-function codeBlock(p: Program, base?: Program): string {
-  const baseSet = new Set(base ? base.rules.map(printRule) : []);
-  if (!p.rules.length) return '<div class="code"><span class="muted"># kosong: semua keputusan dari pengalaman</span></div>';
-  return `<div class="code">${p.rules.map((r, i) => {
-    const t = printRule(r);
-    const added = base && !baseSet.has(t);
-    return `<span class="${added ? 'add' : ''}"><span class="ln">${String(i + 1).padStart(2, ' ')}  </span>${hl(t)}</span>`;
-  }).join('\n')}</div>`;
+const kw = (code: string) => esc(code).replace(/\b(JIKA|MAKA|DAN|ATAU|BUKAN|KONSEP|RUTIN|ATUR|selalu)\b/g, '<span class="kw">$1</span>');
+function ruleCard(r: Rule, p: Program, isNew: boolean): string {
+  const rt = p.routines.find((x) => x.name === r.act);
+  const act = rt ? `kebiasaan “${rt.name}” (${rt.steps.join(' → ')})` : r.act;
+  const when = r.when.k === 'true' ? 'Selalu' : `Kalau ${say(r.when)}`;
+  return `<div class="rule${isNew ? ' new' : ''}"><div class="say">${esc(when)} → <b>${esc(act)}</b></div><code>${kw(printRule(r))}</code></div>`;
+}
+function programView(p: Program, base?: Program): string {
+  const baseLines = new Set(base ? printProgram(base).split('\n') : []);
+  const isNew = (line: string) => !!base && !baseLines.has(line);
+  const params = Object.entries(p.params).filter(([k, v]) => Math.abs(v - (PARAMS[k]?.def ?? v)) > 1e-6);
+  let html = '';
+  if (params.length) html += `<div class="chipline" style="margin-bottom:8px">${params.map(([k, v]) => `<span class="param" title="ATUR ${k} = ${v}">${esc(PARAMS[k].label)}: <b>${v.toFixed(2)}</b></span>`).join('')}</div>`;
+  for (const c of p.concepts) { const line = `KONSEP ${c.name} = ${printExpr(c.expr)}`; html += `<div class="rule${isNew(line) ? ' new' : ''}"><div class="say">Ide “${esc(c.name.replace(/_/g, ' '))}” artinya ${esc(say(c.expr))}</div><code>${kw(line)}</code></div>`; }
+  html += p.rules.map((r) => ruleCard(r, p, isNew(printRule(r)))).join('');
+  if (!p.rules.length) html += '<p class="muted">Kosong: semua keputusan dari pengalaman.</p>';
+  return `<div class="stack">${html}</div>`;
 }
 
 function viewKode(): string {
@@ -235,88 +301,107 @@ function viewKode(): string {
   const m = a.mind;
   const c = core(s);
   let html = who();
-  html += `<h3>Kode terbaik · v${m.champion.version} <span class="muted">(nilai ${m.champion.fitness.toFixed(2)}, oleh ${esc(m.champion.author)})</span></h3>${codeBlock(m.champion)}`;
-  if (m.epoch.trial) html += `<h3>Sedang diuji</h3><p class="muted" style="margin:0 0 6px">${esc(m.epoch.why)}. Baris hijau adalah yang baru.</p>${codeBlock(m.program, m.champion)}`;
-  html += `<p class="muted">Aturan dibaca dari atas. Aturan pertama yang cocok dijalankan; kalau tidak ada yang cocok, Inti memakai nilai dari pengalaman (Q-learning) dan rasa ingin tahu. Tiap setengah hari ia menguji versi baru dan hanya menyimpannya kalau hasilnya lebih baik.</p>`;
-  html += `<h3>Sejarah versi</h3><ul class="log">${[...c.mind.history].reverse().slice(0, 12).map((h) => `<li><time>H${h.day}</time><b>v${h.v}</b> · ${esc(h.why)} <span class="muted">(${esc(h.by)})</span></li>`).join('')}</ul>`;
-  html += `<h3>Ajari Inti</h3><p class="muted" style="margin:0 0 6px">Tulis aturan dengan format <code>JIKA kenyang &lt; 40 DAN malam &gt; 0 MAKA makan</code>. Sensor: kenyang tenaga kayu batu serat buah jam malam ilmu. Aksi: makan, tidur, jelajah, kumpul pohon/batu/serat/buah/liat/kristal, eksperimen, buat, bangun, simpan, tanam, baca.</p>
-  <textarea id="teach" spellcheck="false">${esc(c.mind.champion.rules.map(printRule).join('\n'))}</textarea>
-  <div id="teach-err" class="err"></div>
-  <div style="display:flex;gap:8px;margin-top:8px"><button class="btn" id="teach-go">Ajarkan</button><button class="btn ghost" id="teach-reset">Kembalikan</button></div>`;
+  html += `<p class="muted" style="margin-top:0">Ini kode yang ditulis Inti sendiri. Aturan dibaca dari atas; kalau tidak ada yang cocok, ia memakai pengalaman dan rasa ingin tahu. Secara berkala ia mencoba versi baru dan hanya menyimpannya kalau hasilnya terbukti lebih baik.</p>`;
+  html += `<h3>Yang dipakai sekarang · v${m.champion.version}</h3>${programView(m.champion)}`;
+  if (m.epoch.trial) html += `<h3>Sedang diuji</h3><p class="muted" style="margin:0 0 8px">${esc(cap(m.epoch.why))}. Yang hijau adalah bagian baru.</p>${programView(m.program, m.champion)}`;
+  html += `<h3>Sejarah perubahan</h3><ul class="list">${[...c.mind.history].reverse().slice(0, 15).map((h) => `<li><span class="tag">v${h.v}</span><span>${esc(cap(h.why))} <span class="muted">· hari ${h.day}, ${esc(h.by)}</span></span></li>`).join('')}</ul>`;
+  html += `<details id="teach-box"${editing ? ' open' : ''}><summary>Ajari Inti</summary>
+  <p class="muted">Tulis aturanmu. Inti akan mengujinya dan hanya memakainya kalau terbukti lebih baik.</p>
+  <textarea id="teach" spellcheck="false" autocapitalize="off">${esc(printProgram(c.mind.champion))}</textarea>
+  <div id="teach-msg"></div>
+  <div class="actions"><button class="btn" id="teach-go">Ajarkan</button><button class="btn ghost" id="teach-reset">Kembalikan</button></div>
+  <p class="muted">Contoh:<br><code>KONSEP lapar = kenyang &lt; 30 DAN buah &lt; 2</code><br><code>RUTIN panen = kumpul buah, simpan</code><br><code>JIKA lapar ATAU BUKAN malam MAKA panen</code><br><code>ATUR penasaran = 1.5</code></p>
+  <p class="muted">Yang bisa dibaca: kenyang, tenaga, kayu, batu, serat, buah, liat, kristal, jam, malam, ilmu, klon, barang, penemuan, hari, terang, dan nama benda apa pun yang sudah ditemukan.</p></details>`;
   return html;
 }
 
 function viewJurnal(): string {
-  return `<ul class="log">${[...s.log].reverse().slice(0, 150).map((l) => `<li><time>H${Math.floor(l.t / 2400) + 1} ${clock(l.t)}</time><b>${esc(l.who)}</b> ${esc(l.text)}</li>`).join('')}</ul>`;
+  const seg = `<div class="seg"><button data-lv="penting" class="${logView === 'penting' ? 'on' : ''}">Penting</button><button data-lv="semua" class="${logView === 'semua' ? 'on' : ''}">Semua</button></div>`;
+  const rows = [...s.log].reverse().filter((l) => logView === 'semua' || IMPORTANT.has(l.kind) || l.kind === 'learn').slice(0, 150);
+  return seg + `<ul class="list">${rows.map((l) => `<li><time>H${Math.floor(l.t / 2400) + 1} ${clock(l.t)}</time><span><b>${esc(l.who)}</b> ${esc(l.text)}</span></li>`).join('')}</ul>`;
 }
 
 function viewDunia(): string {
   const seen = s.world.seen.filter(Boolean).length;
-  const built = s.world.st.filter(Boolean).length;
+  const c = core(s);
   return `<div class="grid2">
-    <div class="stat"><span class="muted">Peta dijelajahi</span><b>${Math.round((seen / (W * H)) * 100)}%</b></div>
-    <div class="stat"><span class="muted">Bangunan</span><b>${built}</b></div>
-    <div class="stat"><span class="muted">Eksperimen</span><b>${s.stats.experiments}</b></div>
-    <div class="stat"><span class="muted">Benda ditemukan</span><b>${Object.keys(s.items).length - 6}</b></div>
-    <div class="stat"><span class="muted">Membelah / menyatu</span><b>${s.stats.splits} / ${s.stats.merges}</b></div>
-    <div class="stat"><span class="muted">Rancangan rumah</span><b>rev ${s.bp.rev}</b></div>
+    <div class="stat"><span>Peta dijelajahi</span><b>${Math.round((seen / (W * H)) * 100)}%</b></div>
+    <div class="stat"><span>Benda ditemukan</span><b>${Object.keys(s.items).length - 6}</b></div>
+    <div class="stat"><span>Ciptaan terpasang</span><b>${devices(s).length}</b></div>
+    <div class="stat"><span>Versi kode</span><b>${c.mind.champion.version}</b></div>
+    <div class="stat"><span>Konsep & kebiasaan ciptaan</span><b>${c.mind.champion.concepts.length + c.mind.champion.routines.length}</b></div>
+    <div class="stat"><span>Membelah / menyatu</span><b>${s.stats.splits} / ${s.stats.merges}</b></div>
   </div>
-  <h3>Tentang</h3>
-  <div class="note">Inti tidak diberi tahu apa pun. Ia belajar dari hadiah (kenyang, tenaga, ilmu baru, bangunan), mencari ilmu karena penasaran, dan menemukan benda lewat alkimia yang dibuat acak dari seed dunia, jadi tiap dunia berbeda dan pohon penemuannya tidak punya ujung. Kodenya ditulis dalam IntiScript dan dijalankan dengan aman di dalam game.</div>
+  <h3>Notifikasi</h3>
+  <div class="seg">${(['penting', 'semua', 'mati'] as const).map((v) => `<button data-nv="${v}" class="${prefs.news === v ? 'on' : ''}">${{ penting: 'Penting saja', semua: 'Semua', mati: 'Mati' }[v]}</button>`).join('')}</div>
+  <h3>Cara Inti berkembang</h3>
+  <div class="note">Inti tidak diberi tahu apa pun. Ia belajar dari hadiah (kenyang, tenaga, ilmu baru, bangunan), menemukan benda baru yang sifatnya muncul dari campuran bahan, memasang ciptaannya di dunia, menciptakan konsep dan kebiasaan baru, dan mengubah parameter otaknya sendiri. Semua perubahan diuji dulu, dan hanya yang terbukti lebih baik yang disimpan. Semuanya berjalan offline di HP.</div>
   <h3>Dunia</h3>
-  <p class="muted">Seed ${s.seed} · tersimpan otomatis di perangkat ini.</p>
-  <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="w-new">Dunia baru</button><button class="btn ghost" id="w-save">Simpan sekarang</button></div>`;
+  <p class="muted">Seed ${s.seed}. Tersimpan otomatis di perangkat ini.</p>
+  <div class="actions"><button class="btn ghost" id="w-save">Simpan sekarang</button><button class="btn" id="w-new">Dunia baru</button></div>`;
 }
 
 function bindSheet() {
   document.querySelectorAll<HTMLElement>('[data-who]').forEach((b) => (b.onclick = () => { selected = Number(b.dataset.who); setFollow(true); refresh(true); }));
+  document.querySelectorAll<HTMLElement>('[data-iv]').forEach((b) => (b.onclick = () => { ilmuView = b.dataset.iv!; refresh(true); }));
+  document.querySelectorAll<HTMLElement>('[data-lv]').forEach((b) => (b.onclick = () => { logView = b.dataset.lv!; refresh(true); }));
+  document.querySelectorAll<HTMLElement>('[data-nv]').forEach((b) => (b.onclick = () => { prefs.news = b.dataset.nv as typeof prefs.news; savePrefs(); refresh(true); }));
+  const bs = document.getElementById('b-split');
+  if (bs) bs.onclick = () => { const c = split(s, true); if (c) { selected = c.id; setFollow(true); } refresh(true); };
+  const bm = document.getElementById('b-merge');
+  if (bm) bm.onclick = () => { recall(s); refresh(true); };
+  const box = document.getElementById('teach-box') as HTMLDetailsElement | null;
+  if (box) box.ontoggle = () => { editing = box.open; };
   const ta = document.getElementById('teach') as HTMLTextAreaElement | null;
   if (ta) {
-    ta.onfocus = () => (editing = true);
-    ta.onblur = () => (editing = false);
     $('teach-go').onclick = () => {
-      const { rules, errors } = parseProgram(ta.value);
-      if (errors.length) { $('teach-err').textContent = errors.join(' · '); return; }
-      teach(s, { version: 0, rules, fitness: 0, runs: 0, author: 'kamu' });
-      editing = false; refresh(true);
+      const { prog, errors } = parseProgram(ta.value);
+      const msg = $('teach-msg');
+      if (errors.length) { msg.className = 'err'; msg.textContent = errors.join(' · '); return; }
+      teach(s, prog);
+      msg.className = 'ok'; msg.textContent = 'Diterima. Inti akan mengujinya sekarang.';
     };
-    $('teach-reset').onclick = () => { ta.value = core(s).mind.champion.rules.map(printRule).join('\n'); };
+    $('teach-reset').onclick = () => { ta.value = printProgram(core(s).mind.champion); };
   }
   const nw = document.getElementById('w-new');
-  if (nw) nw.onclick = () => { if (confirm('Mulai dunia baru? Inti yang sekarang akan hilang.')) { s = newGame(); selected = core(s).id; lastEntry = s.log[s.log.length - 1]; save(); setFollow(true); refresh(true); } };
+  if (nw) nw.onclick = () => {
+    if (nw.dataset.sure !== '1') { nw.dataset.sure = '1'; nw.textContent = 'Yakin? Tekan lagi'; return; }
+    s = newGame(); selected = core(s).id; lastEntry = s.log[s.log.length - 1]; save(); setFollow(true); closeSheet();
+  };
   const sv = document.getElementById('w-save');
   if (sv) sv.onclick = () => { save(); sv.textContent = 'Tersimpan ✓'; };
 }
 
 // ───────────── loop
-let acc = 0, last = performance.now(), lastSave = performance.now();
+// render.ts sets its own transforms; scale them by devicePixelRatio
+const dctx = ((c: CanvasRenderingContext2D) => {
+  const orig = c.setTransform.bind(c) as (a: number, b: number, cc: number, d: number, e: number, f: number) => void;
+  (c as any).setTransform = (a: number, b: number, cc: number, d: number, e: number, f: number) => orig(a * dpr, b * dpr, cc * dpr, d * dpr, e * dpr, f * dpr);
+  return c;
+})(ctx);
+
+let acc = 0, last = performance.now(), lastSave = performance.now(), lastDock = 0;
 function frame(now: number) {
   const dt = Math.min(100, now - last); last = now;
-  acc += (dt / 1000) * 20 * speed;
+  if (!paused) acc += (dt / 1000) * 20 * speed;
   let n = 0;
-  while (acc >= 1 && n < 2000) { step(s); acc -= 1; n++; }
-  if (n >= 2000) acc = 0;
+  while (acc >= 1 && n < 1500) { step(s); acc -= 1; n++; }
+  if (n >= 1500) acc = 0;
   if (!s.agents.some((a) => a.id === selected)) selected = core(s).id;
   if (follow) {
     const a = selAgent();
-    cam.x += (a.x - cam.x) * 0.12; cam.y += (a.y - cam.y) * 0.12;
+    const off = document.body.classList.contains('sheet-open') && vw < 760 ? (0.3 * vh) / (TILE * cam.z) : 1.5;
+    cam.x += (a.x - cam.x) * 0.08; cam.y += (a.y + off - cam.y) * 0.08;
     clampCam();
   }
   draw(dctx, s, cam, vw, vh, selected, now);
-  hud(); toasts(); refresh();
+  if (now - lastDock > 200) { dock(); lastDock = now; }
+  news(now); refresh();
   if (now - lastSave > 15000) { save(); lastSave = now; }
   requestAnimationFrame(frame);
 }
 
-// render.ts sets its own transforms; scale them by devicePixelRatio
-function withDpr(c: CanvasRenderingContext2D): CanvasRenderingContext2D {
-  const orig = c.setTransform.bind(c) as (a: number, b: number, cc: number, d: number, e: number, f: number) => void;
-  (c as any).setTransform = (a: number, b: number, cc: number, d: number, e: number, f: number) => orig(a * dpr, b * dpr, cc * dpr, d * dpr, e * dpr, f * dpr);
-  return c;
-}
-
-const dctx = withDpr(ctx);
 document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
 window.addEventListener('pagehide', save);
-setFollow(true);
+clampCam();
 requestAnimationFrame(frame);

@@ -14,7 +14,7 @@ export const OBJ_YIELD: Record<ObjType, string> = {
 export const OBJ_AMT: Record<ObjType, number> = { tree: 4, rock: 5, reed: 3, bush: 3, clay: 4, crystal: 2 };
 
 export interface Obj { t: ObjType; amt: number }
-export type StructType = 'wall' | 'floor' | 'door' | 'bed' | 'chest' | 'bench' | 'farm';
+export type StructType = 'wall' | 'floor' | 'door' | 'bed' | 'chest' | 'bench' | 'farm' | 'device';
 export interface Struct { t: StructType; mat: string; crop: number }
 
 export interface World {
