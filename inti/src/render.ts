@@ -1,6 +1,7 @@
 import { H, W, idx, type ObjType } from './sim/world';
 import { hash } from './sim/rng';
 import { deviceEffects } from './sim/items';
+import type { Animal } from './sim/fauna';
 import { devices, hour, type Agent, type State } from './sim/sim';
 
 export interface Camera { x: number; y: number; z: number }
@@ -8,7 +9,7 @@ export const TILE = 28;
 
 const ICON: Record<string, string> = {
   makan: '🍓', tidur: '💤', jelajah: '🧭', 'kumpul pohon': '🪓', 'kumpul batu': '⛏️', 'kumpul serat': '🌾', 'kumpul buah': '🍓',
-  'kumpul liat': '🟤', 'kumpul kristal': '💎', eksperimen: '⚗️', buat: '🔨', bangun: '🧱', simpan: '📦', tanam: '🌱', baca: '📜', pasang: '✨', pulang: '↩️',
+  'kumpul liat': '🟤', 'kumpul kristal': '💎', eksperimen: '⚗️', buat: '🔨', bangun: '🧱', simpan: '📦', tanam: '🌱', baca: '📜', pasang: '✨', buru: '🏹', jinakkan: '🤝', ternak: '🐑', pulang: '↩️',
 };
 
 function matColor(s: State, mat: string): string {
@@ -52,6 +53,18 @@ export function draw(ctx: CanvasRenderingContext2D, s: State, cam: Camera, vw: n
       }
       continue;
     }
+    if (st.t === 'fence') {
+      ctx.strokeStyle = '#9b7653'; ctx.lineWidth = 0.09;
+      const n = (dx: number, dy: number) => { const q = w.st[idx(x + dx, y + dy)]; return !!q && q.t === 'fence'; };
+      ctx.beginPath();
+      if (n(1, 0)) { ctx.moveTo(x + 0.5, y + 0.4); ctx.lineTo(x + 1, y + 0.4); ctx.moveTo(x + 0.5, y + 0.62); ctx.lineTo(x + 1, y + 0.62); }
+      if (n(-1, 0)) { ctx.moveTo(x, y + 0.4); ctx.lineTo(x + 0.5, y + 0.4); ctx.moveTo(x, y + 0.62); ctx.lineTo(x + 0.5, y + 0.62); }
+      if (n(0, 1)) { ctx.moveTo(x + 0.5, y + 0.5); ctx.lineTo(x + 0.5, y + 1); }
+      if (n(0, -1)) { ctx.moveTo(x + 0.5, y); ctx.lineTo(x + 0.5, y + 0.5); }
+      ctx.stroke();
+      ctx.fillStyle = '#7a5a3e'; ctx.beginPath(); ctx.arc(x + 0.5, y + 0.5, 0.09, 0, 7); ctx.fill();
+      continue;
+    }
     if (st.t === 'device') {
       const d = s.items[st.mat];
       const hue = d ? d.hue : 200;
@@ -86,6 +99,12 @@ export function draw(ctx: CanvasRenderingContext2D, s: State, cam: Camera, vw: n
   for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
     const o = w.obj[idx(x, y)];
     if (o) drawObj(ctx, o.t, o.amt, x + 0.5, y + 0.5, t);
+  }
+  // animals
+  for (const an of s.fauna.animals) {
+    if (an.x < x0 - 1 || an.x > x1 + 1 || an.y < y0 - 1 || an.y > y1 + 1) continue;
+    if (!w.seen[idx(Math.floor(an.x), Math.floor(an.y))]) continue;
+    drawAnimal(ctx, an, t);
   }
   // fog of war
   for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
@@ -164,6 +183,42 @@ function drawAgent(ctx: CanvasRenderingContext2D, a: Agent, sel: boolean, t: num
   ctx.beginPath(); ctx.arc(a.x, a.y, r, 0, 7); ctx.fill(); ctx.stroke();
   if (!a.clone) { ctx.fillStyle = 'rgba(255,255,255,0.85)'; ctx.beginPath(); ctx.arc(a.x, a.y, r * 0.38, 0, 7); ctx.fill(); }
   if (sel) { ctx.strokeStyle = '#1f2937'; ctx.lineWidth = 0.05; ctx.setLineDash([0.1, 0.08]); ctx.beginPath(); ctx.arc(a.x, a.y, r + 0.18, 0, 7); ctx.stroke(); ctx.setLineDash([]); }
+}
+
+function drawAnimal(ctx: CanvasRenderingContext2D, an: Animal, t: number) {
+  const g = an.g;
+  const r = 0.16 + g.size * 0.15;
+  const dir = Math.atan2(an.ty - an.y, an.tx - an.x);
+  const moving = Math.hypot(an.tx - an.x, an.ty - an.y) > 0.1 && an.mood !== 'terjerat';
+  const step = moving ? Math.sin(t / 90 + an.id) * 0.06 : 0;
+  ctx.save();
+  ctx.translate(an.x, an.y);
+  ctx.fillStyle = 'rgba(30,40,30,0.18)'; ctx.beginPath(); ctx.ellipse(0.04, r * 0.75, r * 1.1, r * 0.35, 0, 0, 7); ctx.fill();
+  ctx.rotate(Math.abs(dir) > Math.PI / 2 ? Math.PI : 0);
+  const flip = 1;
+  // legs
+  ctx.strokeStyle = `hsl(${g.hue} 30% 28%)`; ctx.lineWidth = 0.05;
+  const pairs = g.legs / 2;
+  for (let k = 0; k < pairs; k++) {
+    const lx = -r * 0.6 + (k / Math.max(1, pairs - 1 || 1)) * r * 1.2 * (pairs > 1 ? 1 : 0);
+    ctx.beginPath(); ctx.moveTo(lx, 0); ctx.lineTo(lx + step * (k % 2 ? 1 : -1), r * 0.85); ctx.stroke();
+  }
+  // body
+  ctx.fillStyle = `hsl(${g.hue} 45% ${g.temper > 0.55 ? 40 : 58}%)`;
+  ctx.beginPath(); ctx.ellipse(0, 0, r * 1.15, r * 0.75, 0, 0, 7); ctx.fill();
+  if (g.pattern === 1) { ctx.fillStyle = `hsla(${g.hue} 40% 25% / 0.45)`; for (const [a, b] of [[-0.4, -0.2], [0.2, 0.15], [-0.05, 0.25]]) { ctx.beginPath(); ctx.arc(a * r, b * r, r * 0.16, 0, 7); ctx.fill(); } }
+  if (g.pattern === 2) { ctx.strokeStyle = `hsla(${g.hue} 40% 25% / 0.45)`; ctx.lineWidth = r * 0.14; for (const a of [-0.45, 0, 0.45]) { ctx.beginPath(); ctx.moveTo(a * r, -r * 0.6); ctx.lineTo(a * r, r * 0.6); ctx.stroke(); } }
+  // head
+  ctx.fillStyle = `hsl(${g.hue} 45% ${g.temper > 0.55 ? 34 : 50}%)`;
+  ctx.beginPath(); ctx.arc(flip * r * 1.15, -r * 0.35, r * 0.48, 0, 7); ctx.fill();
+  ctx.fillStyle = g.temper > 0.55 ? '#ff4d4d' : '#1d2430';
+  ctx.beginPath(); ctx.arc(flip * r * 1.3, -r * 0.45, Math.max(0.025, r * 0.09), 0, 7); ctx.fill();
+  if (an.tame) { ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 0.05; ctx.beginPath(); ctx.arc(flip * r * 0.85, -r * 0.2, r * 0.32, 0, 7); ctx.stroke(); }
+  ctx.restore();
+  if (an.mood === 'terjerat') {
+    ctx.strokeStyle = '#d92d20'; ctx.lineWidth = 0.06;
+    ctx.beginPath(); ctx.moveTo(an.x - 0.25, an.y - 0.25); ctx.lineTo(an.x + 0.25, an.y + 0.25); ctx.moveTo(an.x + 0.25, an.y - 0.25); ctx.lineTo(an.x - 0.25, an.y + 0.25); ctx.stroke();
+  }
 }
 
 function drawObj(ctx: CanvasRenderingContext2D, t: ObjType, amt: number, x: number, y: number, time: number) {

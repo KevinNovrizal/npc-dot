@@ -2,7 +2,7 @@ import type { Rng } from './rng';
 import { CX, CY, H, W, idx, inb, type StructType, type World } from './world';
 
 export interface Rect { x: number; y: number; w: number; h: number }
-export interface Blueprint { rooms: Rect[]; beds: number; chests: number; benches: number; farms: number; wallMat: string; rev: number }
+export interface Blueprint { rooms: Rect[]; beds: number; chests: number; benches: number; farms: number; wallMat: string; rev: number; pen?: Rect | null }
 
 export const FARM_ORIGIN = { x: CX - 7, y: CY + 4 };
 export const MAX_FARMS = 6;
@@ -75,6 +75,16 @@ export function planTiles(bp: Blueprint): Map<number, StructType> {
   for (let k = 0; k < bp.beds; k++) furniture.push('bed');
   furniture.forEach((f, k) => { if (k < slots.length) plan.set(slots[k], f); });
   for (const i of farmCells(bp.farms)) if (!plan.has(i)) plan.set(i, 'farm');
+  if (bp.pen) {
+    const p = bp.pen;
+    const gx = p.x + Math.floor(p.w / 2);
+    for (let y = p.y; y < p.y + p.h; y++) for (let x = p.x; x < p.x + p.w; x++) {
+      const border = x === p.x || y === p.y || x === p.x + p.w - 1 || y === p.y + p.h - 1;
+      if (!border || !inb(x, y) || plan.has(idx(x, y))) continue;
+      if (y === p.y && x === gx) continue; // gate
+      plan.set(idx(x, y), 'fence');
+    }
+  }
   return plan;
 }
 
@@ -137,6 +147,26 @@ export function redesign(w: World, bp: Blueprint, rng: Rng): { bp: Blueprint; wh
   }
   if (!bestBp) return null;
   return { bp: bestBp, why: bestWhy };
+}
+
+/** Find room for an animal pen near the house that does not overlap anything planned. */
+export function placePen(w: World, bp: Blueprint): Rect | null {
+  const plan = planTiles(bp);
+  const h = houseCenter(bp);
+  const cands: Rect[] = [];
+  for (const [dx, dy] of [[4, 3], [4, -6], [-11, -6], [-4, 7], [5, 6], [-12, 2], [6, -2]]) cands.push({ x: Math.round(h.x + dx), y: Math.round(h.y + dy), w: 7, h: 6 });
+  for (const r of cands) {
+    let ok = true;
+    for (let y = r.y; y < r.y + r.h && ok; y++) for (let x = r.x; x < r.x + r.w && ok; x++) {
+      if (!inb(x, y) || x < 1 || y < 1 || x >= W - 1 || y >= H - 1) { ok = false; break; }
+      const i = idx(x, y);
+      if (w.ground[i] === 2 || plan.has(i) || w.st[i]) ok = false;
+      const o = w.obj[i];
+      if (o && (o.t === 'rock' || o.t === 'crystal' || o.t === 'clay')) ok = false;
+    }
+    if (ok) return r;
+  }
+  return null;
 }
 
 export function houseCenter(bp: Blueprint): { x: number; y: number } {

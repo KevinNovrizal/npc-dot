@@ -109,3 +109,11 @@ body.sheet-open #news { display: none !important; }
 body.sheet-open #dock { background: var(--bg); padding-top: 8px; box-shadow: 0 -1px 0 var(--line); }
 body.sheet-open #nav { background: #fff; box-shadow: none; border: 1px solid var(--line); }
 @media (min-width: 760px) { body.sheet-open #dock { background: none; box-shadow: none; } }
+
+#info { position: fixed; left: 12px; right: 12px; bottom: calc(env(safe-area-inset-bottom) + 176px); max-width: 420px; margin: 0 auto; background: rgba(255,255,255,.98); border-radius: 16px; box-shadow: var(--shadow); padding: 12px 14px; z-index: 5; font-size: 14px; animation: rise .18s ease-out; }
+#info p { margin: 4px 0 0; color: var(--soft); }
+.info-head { display: flex; justify-content: space-between; align-items: center; font-size: 16px; }
+.info-head button { width: 32px; height: 32px; border-radius: 50%; background: #eceef1; color: var(--soft); }
+@keyframes rise { from { opacity: 0; transform: translateY(6px); } }
+body.sheet-open #info { display: none !important; }
+#fabs { bottom: calc(env(safe-area-inset-bottom) + 178px); }

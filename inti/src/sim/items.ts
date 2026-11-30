@@ -10,7 +10,7 @@ import { OBJ_TYPES, type ObjType } from './world';
 export const PROPS = ['keras', 'gizi', 'tajam', 'panas', 'cahaya', 'energi'] as const;
 export type Prop = (typeof PROPS)[number];
 export type Props = Record<Prop, number>;
-export type ItemKind = 'bahan' | 'makanan' | 'alat' | 'ilmu' | 'perangkat';
+export type ItemKind = 'bahan' | 'makanan' | 'alat' | 'ilmu' | 'perangkat' | 'senjata';
 
 export interface ItemDef {
   id: string;
@@ -36,6 +36,15 @@ export const BASE_ITEMS: ItemDef[] = [
   { id: 'liat', name: 'Liat', kind: 'bahan', tier: 0, hue: 18, base: true, power: 1, props: P({ keras: 2, panas: 1 }) },
   { id: 'kristal', name: 'Kristal', kind: 'ilmu', tier: 0, hue: 275, base: true, props: P({ cahaya: 4, energi: 3 }) },
 ];
+/** Things that only come from animals. They are not known until Inti hunts or keeps animals. */
+export const ANIMAL_ITEMS: ItemDef[] = [
+  { id: 'daging', name: 'Daging', kind: 'makanan', tier: 0, hue: 5, base: true, food: 35, props: P({ gizi: 4, energi: 2 }) },
+  { id: 'kulit', name: 'Kulit', kind: 'bahan', tier: 0, hue: 28, base: true, power: 1, props: P({ keras: 2, panas: 2 }) },
+  { id: 'tulang', name: 'Tulang', kind: 'bahan', tier: 0, hue: 45, base: true, power: 1, props: P({ keras: 3, tajam: 3 }) },
+  { id: 'susu', name: 'Susu', kind: 'makanan', tier: 0, hue: 50, base: true, food: 25, props: P({ gizi: 3, energi: 1 }) },
+  { id: 'telur', name: 'Telur', kind: 'makanan', tier: 0, hue: 40, base: true, food: 25, props: P({ gizi: 3, keras: 1 }) },
+  { id: 'wol', name: 'Wol', kind: 'bahan', tier: 0, hue: 60, base: true, power: 0, props: P({ keras: 1, panas: 3 }) },
+];
 
 const SYL = ['ka', 'ri', 'mo', 'lu', 'sa', 'te', 'no', 'vi', 'ra', 'ze', 'pu', 'ki', 'la', 'do', 'me', 'ta', 'gu', 'si', 'ba', 'ne'];
 
@@ -43,7 +52,7 @@ export const pairKey = (a: string, b: string) => (a < b ? `${a}+${b}` : `${b}+${
 
 export function initItems(): Record<string, ItemDef> {
   const r: Record<string, ItemDef> = {};
-  for (const d of BASE_ITEMS) r[d.id] = { ...d, props: { ...d.props } };
+  for (const d of [...BASE_ITEMS, ...ANIMAL_ITEMS]) r[d.id] = { ...d, props: { ...d.props } };
   return r;
 }
 
@@ -52,7 +61,7 @@ export function classify(props: Props): ItemKind {
   const d = top[0];
   if (props.cahaya + props.energi >= 7 && props.cahaya >= 3 && props.energi >= 3 && props.cahaya + props.energi > props.keras + props.gizi) return 'ilmu';
   if (d === 'gizi') return 'makanan';
-  if (d === 'tajam') return 'alat';
+  if (d === 'tajam') return props.tajam >= 4 && props.keras >= props.tajam * 0.5 ? 'senjata' : 'alat';
   if (d === 'cahaya' || d === 'energi') return 'perangkat';
   if (d === 'panas') return props.gizi > 0 ? 'makanan' : 'perangkat';
   return 'bahan';
@@ -83,6 +92,7 @@ export function combine(items: Record<string, ItemDef>, seed: number, a: string,
   const def: ItemDef = { id, name, kind, tier, hue: (h >>> 4) % 360, props, from: [a, b] };
   if (kind === 'makanan') def.food = Math.min(100, 10 * props.gizi + 3 * props.panas);
   if (kind === 'alat') { def.toolFor = OBJ_TYPES[(h >>> 12) % OBJ_TYPES.length]; def.power = Math.max(1, Math.round(props.tajam / 2)); }
+  if (kind === 'senjata') def.power = Math.max(1, Math.round(props.tajam + props.keras / 2 + props.energi / 2));
   if (kind === 'bahan') def.power = Math.max(1, Math.round(props.keras / 2));
   items[id] = def;
   return def;
@@ -96,6 +106,7 @@ export function propText(d: ItemDef): string {
 
 export function describe(d: ItemDef): string {
   switch (d.kind) {
+    case 'senjata': return `senjata kekuatan ${d.power}`;
     case 'alat': return `alat ${d.toolFor ? OBJ_LABEL[d.toolFor] : ''} +${d.power}`;
     case 'makanan': return `makanan +${d.food}`;
     case 'bahan': return `bahan kuat ${d.power}`;
@@ -111,6 +122,7 @@ export function deviceEffects(d: ItemDef) {
     speed: d.props.energi >= 2 ? Math.min(1.5, d.props.energi * 0.12) : 0,
     food: d.props.gizi >= 2 || d.props.panas >= 4 ? Math.min(4, Math.floor((d.props.gizi + d.props.panas / 2) / 2)) : 0,
     radius: 2 + Math.min(4, Math.floor((d.props.cahaya + d.props.energi) / 4)),
+    trap: d.props.tajam >= 4 ? Math.min(10, d.props.tajam + d.props.keras) : 0,
   };
 }
 export function deviceText(d: ItemDef): string {
@@ -119,5 +131,6 @@ export function deviceText(d: ItemDef): string {
   if (e.light) parts.push('menerangi');
   if (e.speed) parts.push('mempercepat kerja');
   if (e.food) parts.push('menghasilkan makanan');
+  if (e.trap) parts.push('jerat hewan');
   return `perangkat${parts.length ? ': ' + parts.join(', ') : ''}`;
 }

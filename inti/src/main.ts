@@ -1,14 +1,15 @@
 import './styles.css';
 import { draw, TILE, type Camera } from './render';
-import { H, W } from './sim/world';
+import { H, OBJ_NAME, OBJ_YIELD, W, idx, inb } from './sim/world';
+import { animalAt, traits, PRODUCT } from './sim/fauna';
 import {
-  canSplit, core, dayOf, deserialize, devices, hour, newGame, recall, serialize, split, step, taskLabel, teach,
+  STRUCT_NAME, canSplit, core, dayOf, deserialize, devices, hour, newGame, recall, serialize, split, step, taskLabel, teach,
   type Agent, type State,
 } from './sim/sim';
-import { describe as describeItem, propText } from './sim/items';
+import { describe as describeItem, deviceText, propText } from './sim/items';
 import { PARAMS, parseProgram, printExpr, printProgram, printRule, type Expr, type Program, type Rule } from './sim/dsl';
 
-const SAVE_KEY = 'inti.save.v2';
+const SAVE_KEY = 'inti.save.v3';
 const PREF_KEY = 'inti.prefs.v1';
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const esc = (x: string) => x.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
@@ -89,9 +90,51 @@ function tap(px: number, py: number) {
   const p = toWorld(px, py);
   let best: Agent | null = null, bd = 1.1;
   for (const a of s.agents) { const d = Math.hypot(a.x - p.x, a.y - p.y); if (d < bd) { bd = d; best = a; } }
-  if (best) { selected = best.id; setFollow(true); }
-  else if (!$('sheet').classList.contains('hidden')) closeSheet();
+  if (best) { selected = best.id; setFollow(true); hideInfo(); return; }
+  if (!$('sheet').classList.contains('hidden')) { closeSheet(); return; }
+  showInfo(p.x, p.y);
 }
+
+// ───────────── tap anything: what is it, and what does Inti know about it?
+function showInfo(x: number, y: number) {
+  const c = core(s);
+  const F = c.mind.facts;
+  const cx = Math.floor(x), cy = Math.floor(y);
+  if (!inb(cx, cy)) return hideInfo();
+  const i = idx(cx, cy);
+  let title = '', lines: string[] = [];
+  const an = animalAt(s.fauna, x, y, 0.8);
+  if (!s.world.seen[i]) { title = 'Belum dijelajahi'; lines = ['Inti belum pernah melihat tempat ini.']; }
+  else if (an) {
+    const sp = s.fauna.species[an.sp];
+    title = `${sp?.name ?? 'Hewan'}${an.tame ? ' (jinak)' : ''}`;
+    lines.push(cap(traits(an.g).join(', ')) + '.');
+    if (sp?.parent) lines.push(`${sp.bred ? 'Ras ciptaan' : 'Spesies hasil evolusi'}, keturunan ${s.fauna.species[sp.parent]?.name ?? '?'}.`);
+    lines.push(`Sedang ${({ jalan: 'berkeliaran', lari: 'melarikan diri', serang: 'menyerang', ikut: 'mengikuti pemiliknya', terjerat: 'terjerat' } as const)[an.mood]}. Umur ${Math.floor(an.age / 2400)} hari.`);
+    const st = c.mind.hunt[an.sp];
+    if (st) lines.push('Catatan berburu Inti: ' + Object.entries(st).map(([m, r]) => `${m.startsWith('senjata:') ? s.items[m.slice(8)]?.name : m} ${r.w}/${r.n}`).join(', ') + '.');
+    else if (!an.tame) lines.push('Inti belum pernah memburu hewan ini.');
+    if (an.g.product > 0.45) lines.push(F[`produk:${an.sp}`] ? `Menghasilkan ${PRODUCT[an.g.ptype]} di kandang.` : 'Mungkin berguna kalau diternak.');
+  } else {
+    const st = s.world.st[i], o = s.world.obj[i], g = s.world.ground[i];
+    if (st) {
+      if (st.t === 'device') { const d = s.items[st.mat]; title = d?.name ?? 'Ciptaan'; lines.push(`Ciptaan Inti yang dipasang: ${d ? deviceText(d) : ''}.`); if (d) lines.push(cap(propText(d)) + '.'); }
+      else { title = cap(STRUCT_NAME[st.t]); lines.push(st.t === 'wall' ? `Dibangun dari ${s.items[st.mat]?.name ?? st.mat}.` : st.t === 'farm' ? (st.crop < 0 ? 'Kosong, menunggu ditanami.' : st.crop >= 1 ? 'Siap panen.' : `Tumbuh ${Math.round(st.crop * 100)}%.`) : 'Bagian dari rumah yang dirancang Inti.'); }
+    } else if (o) {
+      title = cap(OBJ_NAME[o.t] === 'buah' ? 'semak buah' : OBJ_NAME[o.t] === 'serat' ? 'rumput serat' : OBJ_NAME[o.t]);
+      lines.push(`Sisa ${o.amt}.`);
+      lines.push(F[`hasil:${o.t}`] ? `Inti tahu ini menghasilkan ${s.items[OBJ_YIELD[o.t]].name}.` : 'Inti belum tahu kegunaannya.');
+    } else { title = g === 2 ? 'Air' : g === 1 ? 'Pasir' : 'Rumput'; lines.push(g === 2 ? 'Tidak bisa diseberangi.' : 'Tanah kosong.'); }
+  }
+  const el = $('info');
+  el.innerHTML = `<div class="info-head"><b>${esc(title)}</b><button id="info-x" aria-label="Tutup">✕</button></div>${lines.map((l) => `<p>${esc(l)}</p>`).join('')}`;
+  el.classList.remove('hidden');
+  $('info-x').onclick = hideInfo;
+  clearTimeout(infoTimer);
+  infoTimer = window.setTimeout(hideInfo, 9000);
+}
+let infoTimer = 0;
+function hideInfo() { $('info').classList.add('hidden'); }
 
 // ───────────── top bar, fabs
 const SPEEDS = [1, 3, 10, 30];
@@ -241,18 +284,29 @@ function viewPikiran(): string {
   <h3>Simpanan rumah</h3><div class="items">${chest}</div>`;
 }
 
-const KIND_LABEL: Record<string, string> = { resep: 'Resep', cipta: 'Ciptaan', alam: 'Alam', alat: 'Alat', rumah: 'Rumah', kode: 'Kode', diri: 'Diri', peta: 'Peta', gagal: 'Gagal' };
+const KIND_LABEL: Record<string, string> = { buru: 'Berburu', ternak: 'Ternak', hewan: 'Hewan', resep: 'Resep', cipta: 'Ciptaan', alam: 'Alam', alat: 'Alat', rumah: 'Rumah', kode: 'Kode', diri: 'Diri', peta: 'Peta', gagal: 'Gagal' };
 function viewIlmu(): string {
   const c = core(s);
   const facts = Object.values(c.mind.facts).filter((f) => !f.id.startsWith('punya:'));
   const inventions = Object.values(s.items).filter((d) => !d.base && Object.values(c.mind.tried).includes(d.id));
-  const seg = `<div class="seg">${['penemuan', 'fakta', 'gagal'].map((v) => `<button data-iv="${v}" class="${ilmuView === v ? 'on' : ''}">${{ penemuan: `Penemuan (${inventions.length})`, fakta: 'Fakta', gagal: 'Percobaan gagal' }[v]}</button>`).join('')}</div>`;
+  const seg = `<div class="seg">${['penemuan', 'hewan', 'fakta', 'gagal'].map((v) => `<button data-iv="${v}" class="${ilmuView === v ? 'on' : ''}">${{ penemuan: `Penemuan (${inventions.length})`, hewan: 'Hewan', fakta: 'Fakta', gagal: 'Gagal' }[v as 'penemuan']}</button>`).join('')}</div>`;
+  if (ilmuView === 'hewan') {
+    const sps = Object.values(s.fauna.species);
+    const known = sps.filter((sp) => c.mind.facts[`lihat-hewan:${sp.id}`] || sp.bred);
+    if (!known.length) return seg + '<p class="muted">Inti belum melihat hewan apa pun.</p>';
+    return seg + `<p class="muted" style="margin-top:0">Spesies muncul dan berubah sendiri: setiap kelahiran mewarisi gen induknya dengan sedikit mutasi.</p><ul class="list">${known.map((sp) => {
+      const pop = s.fauna.animals.filter((a) => a.sp === sp.id);
+      const st = c.mind.hunt[sp.id];
+      const hunt = st ? Object.entries(st).map(([m, r]) => `${m.startsWith('senjata:') ? s.items[m.slice(8)]?.name : m} ${r.w}/${r.n}`).join(', ') : '';
+      return `<li><span class="dot" style="background:hsl(${sp.g.hue} 45% 55%);margin-top:5px"></span><span><b>${esc(sp.name)}</b> <span class="muted">· ${pop.length} ekor${pop.some((a) => a.tame) ? `, ${pop.filter((a) => a.tame).length} jinak` : ''}</span><br>${esc(traits(sp.g).join(', '))}<br><span class="muted">${sp.parent ? `${sp.bred ? 'Ras ciptaan ' + esc(sp.by) : 'Berevolusi di alam'} dari ${esc(s.fauna.species[sp.parent]?.name ?? '?')}, hari ${sp.born}. ` : 'Spesies asli. '}${hunt ? 'Berburu (berhasil/coba): ' + esc(hunt) : ''}</span></span></li>`;
+    }).join('')}</ul>`;
+  }
   if (ilmuView === 'penemuan') {
     if (!inventions.length) return seg + '<p class="muted">Belum ada. Inti perlu bereksperimen dulu dengan menggabungkan benda.</p>';
     const placed = new Set(devices(s).map((x) => x.d.id));
     return seg + `<ul class="list">${[...inventions].reverse().map((d) => `<li><span class="dot" style="background:hsl(${d.hue} 55% 55%);margin-top:5px"></span><span><b>${esc(d.name)}</b> <span class="muted">· tingkat ${d.tier}${placed.has(d.id) ? ' · terpasang' : ''}</span><br>${esc(describeItem(d))}<br><span class="muted">${esc(propText(d))}${d.from ? ` · dari ${esc(s.items[d.from[0]]?.name ?? '?')} + ${esc(s.items[d.from[1]]?.name ?? '?')}` : ''}</span></span></li>`).join('')}</ul>`;
   }
-  const want = ilmuView === 'gagal' ? ['gagal'] : ['cipta', 'resep', 'alam', 'alat', 'rumah', 'kode', 'diri', 'peta'];
+  const want = ilmuView === 'gagal' ? ['gagal'] : ['cipta', 'buru', 'ternak', 'hewan', 'resep', 'alam', 'alat', 'rumah', 'kode', 'diri', 'peta'];
   let html = seg;
   for (const g of want) {
     const fs = facts.filter((f) => f.kind === g).reverse();
@@ -311,7 +365,7 @@ function viewKode(): string {
   <div id="teach-msg"></div>
   <div class="actions"><button class="btn" id="teach-go">Ajarkan</button><button class="btn ghost" id="teach-reset">Kembalikan</button></div>
   <p class="muted">Contoh:<br><code>KONSEP lapar = kenyang &lt; 30 DAN buah &lt; 2</code><br><code>RUTIN panen = kumpul buah, simpan</code><br><code>JIKA lapar ATAU BUKAN malam MAKA panen</code><br><code>ATUR penasaran = 1.5</code></p>
-  <p class="muted">Yang bisa dibaca: kenyang, tenaga, kayu, batu, serat, buah, liat, kristal, jam, malam, ilmu, klon, barang, penemuan, hari, terang, dan nama benda apa pun yang sudah ditemukan.</p></details>`;
+  <p class="muted">Yang bisa dibaca: kenyang, tenaga, kayu, batu, serat, buah, liat, kristal, daging, jam, malam, ilmu, klon, warga, hewan, ternak, senjata, barang, penemuan, hari, terang, dan nama benda apa pun yang sudah ditemukan. Aksi baru: buru, jinakkan, ternak.</p></details>`;
   return html;
 }
 
@@ -326,11 +380,15 @@ function viewDunia(): string {
   const c = core(s);
   return `<div class="grid2">
     <div class="stat"><span>Peta dijelajahi</span><b>${Math.round((seen / (W * H)) * 100)}%</b></div>
-    <div class="stat"><span>Benda ditemukan</span><b>${Object.keys(s.items).length - 6}</b></div>
+    <div class="stat"><span>Benda ditemukan</span><b>${Object.values(s.items).filter((d) => !d.base).length}</b></div>
     <div class="stat"><span>Ciptaan terpasang</span><b>${devices(s).length}</b></div>
     <div class="stat"><span>Versi kode</span><b>${c.mind.champion.version}</b></div>
     <div class="stat"><span>Konsep & kebiasaan ciptaan</span><b>${c.mind.champion.concepts.length + c.mind.champion.routines.length}</b></div>
     <div class="stat"><span>Membelah / menyatu</span><b>${s.stats.splits} / ${s.stats.merges}</b></div>
+    <div class="stat"><span>Berburu / dijinakkan</span><b>${s.stats.hunts} / ${s.stats.tamed}</b></div>
+    <div class="stat"><span>Spesies / ras ciptaan</span><b>${Object.keys(s.fauna.species).length} / ${Object.values(s.fauna.species).filter((x) => x.bred).length}</b></div>
+    <div class="stat"><span>Warga</span><b>${s.agents.filter((a) => a.resident).length}</b></div>
+    <div class="stat"><span>Hewan hidup</span><b>${s.fauna.animals.length}</b></div>
   </div>
   <h3>Notifikasi</h3>
   <div class="seg">${(['penting', 'semua', 'mati'] as const).map((v) => `<button data-nv="${v}" class="${prefs.news === v ? 'on' : ''}">${{ penting: 'Penting saja', semua: 'Semua', mati: 'Mati' }[v]}</button>`).join('')}</div>

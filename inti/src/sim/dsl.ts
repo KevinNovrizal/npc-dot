@@ -14,18 +14,19 @@ import type { Rng } from './rng';
  */
 export const SENSORS = [
   'kenyang', 'tenaga', 'kayu', 'batu', 'serat', 'buah', 'liat', 'kristal',
-  'jam', 'malam', 'ilmu', 'klon', 'barang', 'penemuan', 'hari', 'terang',
+  'jam', 'malam', 'ilmu', 'klon', 'barang', 'penemuan', 'hari', 'terang', 'hewan', 'ternak', 'warga', 'daging', 'senjata',
 ] as const;
 export type Sensor = (typeof SENSORS)[number];
 export const SENSOR_RANGE: Record<string, [number, number]> = {
   kenyang: [0, 100], tenaga: [0, 100], kayu: [0, 20], batu: [0, 20], serat: [0, 12], buah: [0, 12], liat: [0, 10],
   kristal: [0, 6], jam: [0, 23], malam: [0, 1], ilmu: [0, 120], klon: [0, 4], barang: [0, 40], penemuan: [0, 40],
-  hari: [1, 30], terang: [0, 1],
+  hari: [1, 30], terang: [0, 1], hewan: [0, 20], ternak: [0, 12], warga: [0, 3], daging: [0, 12], senjata: [0, 8],
 };
 
 export const ACTIONS = [
   'makan', 'tidur', 'jelajah', 'kumpul pohon', 'kumpul batu', 'kumpul serat', 'kumpul buah',
   'kumpul liat', 'kumpul kristal', 'eksperimen', 'buat', 'bangun', 'simpan', 'tanam', 'baca', 'pasang',
+  'buru', 'jinakkan', 'ternak',
 ] as const;
 export type ActName = (typeof ACTIONS)[number];
 
@@ -42,6 +43,9 @@ export const PARAMS: Record<string, { lo: number; hi: number; def: number; label
   w_ilmu: { lo: 0, hi: 3, def: 1, label: 'dorongan meneliti' },
   w_jelajah: { lo: 0, hi: 3, def: 1, label: 'dorongan menjelajah' },
   w_cipta: { lo: 0, hi: 3, def: 1, label: 'dorongan mencipta & memasang' },
+  w_buru: { lo: 0, hi: 3, def: 1, label: 'dorongan berburu' },
+  w_ternak: { lo: 0, hi: 3, def: 1, label: 'dorongan beternak' },
+  berani: { lo: 0, hi: 1, def: 0.4, label: 'keberanian melawan hewan ganas' },
 };
 export const defaultParams = () => Object.fromEntries(Object.entries(PARAMS).map(([k, v]) => [k, v.def]));
 

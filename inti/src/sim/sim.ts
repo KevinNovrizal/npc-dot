@@ -8,19 +8,24 @@ import {
   ACTIONS, crossover, emptyProgram, evalExpr, makeEnv, mutate, printProgram, printRule,
   type ActName, type Expr, type Hints, type Program, type Rule,
 } from './dsl';
-import { farmCells, houseCenter, initialBlueprint, planTiles, redesign, type Blueprint } from './blueprint';
+import { farmCells, houseCenter, initialBlueprint, placePen, planTiles, redesign, type Blueprint } from './blueprint';
+import {
+  PRODUCT, childGenome, genFauna, inRect, speciate, stepFauna, traits, type Animal, type Fauna,
+} from './fauna';
 
 export const DAY = 2400;
 export const EPOCH = DAY / 4;
-export type Role = 'penjelajah' | 'pengumpul' | 'pembangun' | 'peneliti';
+export type Role = 'penjelajah' | 'pengumpul' | 'pembangun' | 'peneliti' | 'pemburu' | 'peternak';
 export const ROLE_ACTS: Record<Role, ActName[]> = {
   penjelajah: ['jelajah', 'kumpul kristal'],
   pengumpul: ['kumpul pohon', 'kumpul batu', 'kumpul serat', 'kumpul buah', 'kumpul liat', 'simpan'],
   pembangun: ['bangun', 'tanam', 'buat'],
   peneliti: ['eksperimen', 'baca', 'buat'],
+  pemburu: ['buru', 'buat'],
+  peternak: ['jinakkan', 'ternak', 'tanam'],
 };
 
-export type FactKind = 'alam' | 'resep' | 'gagal' | 'alat' | 'rumah' | 'kode' | 'peta' | 'diri' | 'cipta';
+export type FactKind = 'alam' | 'resep' | 'gagal' | 'alat' | 'rumah' | 'kode' | 'peta' | 'diri' | 'cipta' | 'buru' | 'ternak' | 'hewan';
 export interface Fact { id: string; text: string; kind: FactKind; day: number; by: string }
 
 export interface Mind {
@@ -34,6 +39,7 @@ export interface Mind {
   history: { v: number; text: string; day: number; why: string; by: string }[];
   decisions: number;
   seqs: { steps: ActName[]; score: number }[];
+  hunt: Record<string, Record<string, { n: number; w: number }>>;
 }
 
 export type TaskAct = ActName | 'pulang';
@@ -53,6 +59,8 @@ export interface Agent {
   lastR: number;
   queue: ActName[];
   recent: { act: ActName; r: number }[];
+  resident: boolean;
+  hurt: number;
 }
 
 export interface LogEntry { t: number; who: string; text: string; kind: string }
@@ -69,8 +77,9 @@ export interface State {
   agents: Agent[];
   nextId: number;
   log: LogEntry[];
-  stats: { splits: number; merges: number; experiments: number; built: number; gathered: number; maxClones: number; versions: number };
+  stats: { splits: number; merges: number; experiments: number; built: number; gathered: number; maxClones: number; versions: number; hunts: number; tamed: number; bred: number };
   cooldown: number;
+  fauna: Fauna;
 }
 
 const GREEK = ['α', 'β', 'γ', 'δ', 'ε', 'ζ', 'η', 'θ', 'κ', 'λ', 'μ', 'σ', 'φ', 'ψ', 'ω'];
@@ -96,7 +105,7 @@ function newMind(): Mind {
     facts: {}, q: {}, n: {}, tried: {}, champion, program: champion,
     epoch: { r: 0, n: 0, trial: false, start: 0, why: '' },
     history: [{ v: 1, text: printProgram(champion), day: 1, why: 'naluri bawaan', by: 'lahir' }],
-    decisions: 0, seqs: [],
+    decisions: 0, seqs: [], hunt: {},
   };
 }
 
@@ -104,14 +113,14 @@ export function newGame(seed = (Math.random() * 1e9) | 0): State {
   R = new Rng(seed);
   const world = genWorld(R);
   const s: State = {
-    v: 2, seed, tick: Math.round(DAY * (7 / 24)), rng: R.s, world, items: initItems(), chest: {},
+    v: 3, seed, tick: Math.round(DAY * (7 / 24)), rng: R.s, world, items: initItems(), chest: {},
     bp: initialBlueprint(), agents: [], nextId: 1, log: [],
-    stats: { splits: 0, merges: 0, experiments: 0, built: 0, gathered: 0, maxClones: 1, versions: 1 },
-    cooldown: 0,
+    stats: { splits: 0, merges: 0, experiments: 0, built: 0, gathered: 0, maxClones: 1, versions: 1, hunts: 0, tamed: 0, bred: 0 },
+    cooldown: 0, fauna: genFauna(world, R, 1),
   };
   const a: Agent = {
     id: s.nextId++, name: 'Inti', x: CX + 0.5, y: CY + 0.5, hue: 190, clone: false, parent: 0, role: null, born: s.tick,
-    kenyang: 80, tenaga: 90, inv: {}, task: null, pending: null, mind: newMind(), merging: false, fx: 1, lastR: 0, queue: [], recent: [],
+    kenyang: 80, tenaga: 90, inv: {}, task: null, pending: null, mind: newMind(), merging: false, fx: 1, lastR: 0, queue: [], recent: [], resident: false, hurt: 0,
   };
   s.agents.push(a);
   reveal(s, a, 5);
@@ -180,6 +189,10 @@ export function senseVar(s: State, a: Agent, name: string): number {
     case 'penemuan': return Object.values(a.mind.tried).filter(Boolean).length;
     case 'hari': return dayOf(s);
     case 'terang': return litAt(s, a.x, a.y) ? 1 : 0;
+    case 'hewan': return s.fauna.animals.filter((x) => !x.tame && s.world.seen[idx(Math.floor(x.x), Math.floor(x.y))]).length;
+    case 'ternak': return s.fauna.animals.filter((x) => x.tame).length;
+    case 'warga': return s.agents.filter((x) => x.resident).length;
+    case 'senjata': return bestWeapon(s, a).power;
   }
   if (s.items[name]) return count(a, s, name);
   const it = itemByName(s, name);
@@ -260,13 +273,14 @@ function usefulRecipe(s: State, a: Agent): [string, string, string] | null {
     else if (d.kind === 'makanan' && a.kenyang < 60 && (d.food || 0) > 30 * 2) v = 1.5;
     else if (out === wantMat) v = 2.5;
     else if (d.kind === 'ilmu' && Object.keys(a.mind.tried).length < 40) v = 0.8;
+    else if (d.kind === 'senjata' && (d.power || 0) > bestWeapon(s, a).power) v = 2.2;
     else if (d.kind === 'perangkat' && !devs(s).some((x) => x.d.id === out) && !a.inv[out]) v = 1.8;
     if (v > bv) { bv = v; best = r; }
   }
   return best;
 }
 function untriedPair(s: State, a: Agent, rng: Rng): [string, string] | null {
-  const have = Object.keys({ ...s.chest, ...a.inv }).filter((k) => count(a, s, k) > 0 && s.items[k]?.kind !== 'alat' && s.items[k]?.kind !== 'perangkat');
+  const have = Object.keys({ ...s.chest, ...a.inv }).filter((k) => count(a, s, k) > 0 && s.items[k]?.kind !== 'alat' && s.items[k]?.kind !== 'perangkat' && s.items[k]?.kind !== 'senjata');
   const tools = Object.keys(a.inv).filter((k) => s.items[k]?.kind === 'alat');
   const all = [...have, ...tools];
   const pairs: [string, string][] = [];
@@ -289,7 +303,7 @@ export function jobs(s: State): Job[] {
   if (jobsCache && jobsCache.rev === sig) return jobsCache.jobs;
   const plan = planTiles(s.bp);
   const out: Job[] = [];
-  const order: Record<string, number> = { floor: 0, wall: 1, door: 1, chest: 2, bench: 2, bed: 2, farm: 3 };
+  const order: Record<string, number> = { floor: 0, wall: 1, door: 1, chest: 2, bench: 2, bed: 2, farm: 3, fence: 3 };
   for (const [i, want] of plan) {
     const have = s.world.st[i];
     if (!have || have.t !== want) out.push({ i, want, upgrade: false });
@@ -312,6 +326,7 @@ function cost(s: State, j: Job): Record<string, number> {
     case 'bench': return { kayu: 2, batu: 2 };
     case 'farm': return { serat: 1 };
     case 'device': return {};
+    case 'fence': return { kayu: 1 };
   }
 }
 const affordable = (s: State, a: Agent, c: Record<string, number>) => Object.entries(c).every(([k, n]) => count(a, s, k) >= n);
@@ -325,7 +340,7 @@ function nextJob(s: State, a: Agent): Job | null {
   const all = jobs(s).filter((j) => !res.has(j.i) && affordable(s, a, cost(s, j)));
   if (!all.length) return null;
   const firstPrio = all[0];
-  const pr = (j: Job) => (j.want === null ? -1 : j.upgrade ? 9 : j.want === 'floor' ? 0 : j.want === 'farm' ? 3 : j.want === 'wall' || j.want === 'door' ? 1 : 2);
+  const pr = (j: Job) => (j.want === null ? -1 : j.upgrade ? 9 : j.want === 'floor' ? 0 : j.want === 'farm' || j.want === 'fence' ? 3 : j.want === 'wall' || j.want === 'door' ? 1 : 2);
   const same = all.filter((j) => pr(j) === pr(firstPrio));
   let best = same[0], bd = Infinity;
   for (const j of same) {
@@ -376,6 +391,9 @@ function feasible(s: State, a: Agent, act: ActName): boolean {
   switch (act) {
     case 'makan': return !!bestFood(a, s, false) && a.kenyang < 92;
     case 'tidur': return a.tenaga < 85;
+    case 'buru': return a.tenaga > 25 && s.fauna.animals.some((x) => !x.tame && visible(s, x));
+    case 'jinakkan': return s.fauna.animals.filter((x) => x.tame).length < 10 && !!bestFood(a, s, false) && s.fauna.animals.some((x) => !x.tame && visible(s, x) && x.g.temper < 0.55);
+    case 'ternak': return !!s.bp.pen && penReady(s) && !!bestFood(a, s, false) && breedPair(s) !== null;
     case 'jelajah': return unexplored(s) > 0;
     case 'eksperimen': return Object.keys({ ...s.chest, ...a.inv }).length >= 1 && a.mind.decisions > 3;
     case 'buat': return knownRecipes(a.mind).length > 0;
@@ -446,6 +464,23 @@ function plan(s: State, a: Agent, act: ActName, rng: Rng): Task | null {
       if (f < 0) return null;
       return mk(f % W, (f / W) | 0, 20, { i: f });
     }
+    case 'buru': {
+      const target = huntTarget(s, a);
+      if (!target) return null;
+      const method = chooseMethod(s, a, target, rng);
+      const t = mk(Math.floor(target.x), Math.floor(target.y), 8, { aid: target.id, method, chase: 0 });
+      return t;
+    }
+    case 'jinakkan': {
+      let best: Animal | null = null, bd = Infinity;
+      for (const x of s.fauna.animals) if (!x.tame && visible(s, x) && x.g.temper < 0.55) { const d = Math.hypot(x.x - a.x, x.y - a.y); if (d < bd) { bd = d; best = x; } }
+      if (!best) return null;
+      return mk(Math.floor(best.x), Math.floor(best.y), 25, { aid: best.id, chase: 0 });
+    }
+    case 'ternak': {
+      const p = s.bp.pen!;
+      return mk(p.x + Math.floor(p.w / 2), p.y + 2, 40, {});
+    }
     case 'pasang': {
       const it = Object.keys({ ...s.chest, ...a.inv }).find((k) => s.items[k]?.kind === 'perangkat' && count(a, s, k) > 0);
       const spot = deviceSpot(s, rng);
@@ -499,12 +534,17 @@ function drives(s: State, a: Agent): Partial<Record<ActName, number>> {
     else d['buat'] = (d['buat'] || 0) + 0.8;
   }
   if (feasible(s, a, 'pasang')) d['pasang'] = 1.6;
+  const unknownSp = Object.keys(s.fauna.species).some((sp) => !a.mind.facts[`buru:${sp}`] && s.fauna.animals.some((x) => x.sp === sp && !x.tame && visible(s, x)));
+  d['buru'] = (food < 4 ? 0.9 : 0.25) + (unknownSp && calm ? 0.5 : 0);
+  const tameN = s.fauna.animals.filter((x) => x.tame).length;
+  d['jinakkan'] = tameN === 0 ? 1.3 : tameN < 4 ? 0.5 : -1.5;
+  d['ternak'] = 1.7;
   if (night && !litAt(s, a.x, a.y)) for (const k of Object.keys(d) as ActName[]) if (k !== 'tidur' && k !== 'makan') d[k]! *= 0.6;
   // Inti's own code can re-weight every drive (ATUR w_*)
   const P = a.mind.program.params;
   const W_: Record<string, string> = {
     makan: 'w_makan', tidur: 'w_tidur', bangun: 'w_bangun', tanam: 'w_bangun', simpan: 'w_kumpul', jelajah: 'w_jelajah',
-    eksperimen: 'w_ilmu', baca: 'w_ilmu', buat: 'w_cipta', pasang: 'w_cipta',
+    eksperimen: 'w_ilmu', baca: 'w_ilmu', buat: 'w_cipta', pasang: 'w_cipta', buru: 'w_buru', jinakkan: 'w_ternak', ternak: 'w_ternak',
   };
   for (const k of Object.keys(d) as ActName[]) d[k]! *= P[k.startsWith('kumpul') ? 'w_kumpul' : W_[k]] ?? 1;
   return d;
@@ -729,6 +769,53 @@ function complete(s: State, a: Agent, t: Task) {
       learn(s, a, 'tanam', 'Buah yang ditanam di ladang akan tumbuh lagi.', 'alam');
       break;
     }
+    case 'buru': {
+      const an = s.fauna.animals.find((x) => x.id === t.data.aid);
+      if (!an) break;
+      if (Math.hypot(an.x - a.x, an.y - a.y) > 1.8) {
+        recordHunt(a, an.sp, t.data.method, false);
+        learn(s, a, `lolos:${an.sp}:${t.data.method}`, `${spName(s, an.sp)} terlalu cepat untuk dikejar ${methodLabel(s, t.data.method)}.`, 'buru');
+        break;
+      }
+      const res = resolveHunt(s, a, an, t.data.method, rng);
+      if (res) bonus(2.2);
+      break;
+    }
+    case 'jinakkan': {
+      const an = s.fauna.animals.find((x) => x.id === t.data.aid);
+      const f = bestFood(a, s, false);
+      if (!an || an.tame || !f || Math.hypot(an.x - a.x, an.y - a.y) > 2) break;
+      take(a, s, f, 1);
+      const tamed = s.fauna.animals.filter((x) => x.tame).length;
+      const p = Math.max(0.05, Math.min(0.9, 0.35 + (0.4 - an.g.temper) * 0.6 + tamed * 0.03 - an.g.size * 0.1));
+      learn(s, a, `coba-jinak:${an.sp}`, `Mencoba menjinakkan ${spName(s, an.sp)} dengan ${s.items[f].name}.`, 'gagal');
+      if (rng.chance(p)) {
+        an.tame = true; an.follow = a.id; an.mood = 'ikut';
+        s.stats.tamed++;
+        bonus(2.5);
+        log(s, a.name, `Berhasil menjinakkan seekor ${spName(s, an.sp)}. Hewan itu mengikutinya pulang.`, 'create');
+        learn(s, a, `jinak:${an.sp}`, `${spName(s, an.sp)} bisa dijinakkan dengan makanan (${traits(an.g).join(', ')}).`, 'ternak');
+        if (!s.bp.pen) { const pen = placePen(s.world, s.bp); if (pen) { s.bp = { ...s.bp, pen, rev: s.bp.rev + 1 }; jobsCache = null; log(s, a.name, 'Merancang kandang untuk hewan ternak.', 'house'); } }
+      } else { an.mood = 'lari'; an.tx = an.x + (an.x - a.x) * 4; an.ty = an.y + (an.y - a.y) * 4; }
+      break;
+    }
+    case 'ternak': {
+      const pair = breedPair(s);
+      const f = bestFood(a, s, false);
+      if (!pair || !f || s.fauna.animals.length >= 46) break;
+      take(a, s, f, 1);
+      const [x, y] = pair;
+      // Inti chooses parents and pushes the next generation toward what it values
+      const g = childGenome(x.g, y.g, rng, 0.12, { product: Math.min(1, Math.max(x.g.product, y.g.product) + 0.2), temper: Math.max(-1, Math.min(x.g.temper, y.g.temper) - 0.2), size: Math.max(x.g.size, y.g.size) * 1.05 });
+      const baby = { ...x, id: s.fauna.nextAnimal++, g, age: 0, full: 70, tame: true, follow: 0, mood: 'jalan' as const, x: x.x, y: x.y };
+      s.fauna.animals.push(baby);
+      s.stats.bred++;
+      bonus(1.6);
+      learn(s, a, `biak:${x.sp}`, `${spName(s, x.sp)} bisa dikembangbiakkan di kandang; Inti memilih induk terbaik.`, 'ternak');
+      const ev = speciate(s.fauna, baby, rng, s.tick, a.name);
+      if (ev) { log(s, a.name, ev, 'create'); learn(s, a, `ras:${baby.sp}`, ev, 'ternak'); bonus(3); }
+      break;
+    }
     case 'pasang': {
       const it = t.data.item as string;
       const i = t.data.i as number;
@@ -808,15 +895,113 @@ function evict(s: State, b: Agent) {
 
 const cap = (x: string) => x[0].toUpperCase() + x.slice(1);
 export const STRUCT_NAME: Record<StructType, string> = {
-  wall: 'dinding', floor: 'lantai', door: 'pintu', bed: 'kasur', chest: 'peti', bench: 'meja kerja', farm: 'ladang', device: 'ciptaan',
+  wall: 'dinding', floor: 'lantai', door: 'pintu', bed: 'kasur', chest: 'peti', bench: 'meja kerja', farm: 'ladang', device: 'ciptaan', fence: 'pagar',
 };
 function refund(s: State, t: StructType, mat: string) {
   if (t === 'device') { addInv(s.chest, mat, 1); return; }
   const c: Record<StructType, Record<string, number>> = {
     wall: mat === 'kayu' ? { kayu: 1, batu: 1 } : { [mat]: 1 }, floor: { kayu: 1 }, door: { kayu: 2 }, bed: { kayu: 2, serat: 2 },
-    chest: { kayu: 3 }, bench: { kayu: 2, batu: 2 }, farm: { serat: 1 }, device: {},
+    chest: { kayu: 3 }, bench: { kayu: 2, batu: 2 }, farm: { serat: 1 }, device: {}, fence: { kayu: 1 },
   };
   for (const [k, n] of Object.entries(c[t])) addInv(s.chest, k, n);
+}
+
+// ───────────────────────── animals: hunting, taming, breeding
+const visible = (s: State, x: Animal) => !!s.world.seen[idx(Math.floor(x.x), Math.floor(x.y))];
+export const spName = (s: State, sp: string) => s.fauna.species[sp]?.name ?? 'hewan';
+function bestWeapon(s: State, a: Agent): { id: string | null; power: number } {
+  let id: string | null = null, power = 0;
+  for (const k of Object.keys({ ...s.chest, ...a.inv })) { const d = s.items[k]; if (d?.kind === 'senjata' && count(a, s, k) > 0 && (d.power || 0) > power) { power = d.power || 0; id = k; } }
+  return { id, power };
+}
+function methodLabel(s: State, m: string): string {
+  if (m === 'tangan') return 'dengan tangan kosong';
+  if (m === 'kelompok') return 'beramai-ramai';
+  if (m === 'jerat') return 'memakai jerat';
+  return `dengan ${s.items[m.slice(8)]?.name ?? 'senjata'}`;
+}
+function recordHunt(a: Agent, sp: string, m: string, win: boolean) {
+  const h = (a.mind.hunt[sp] ??= {});
+  const r = (h[m] ??= { n: 0, w: 0 });
+  r.n++; if (win) r.w++;
+}
+function huntTarget(s: State, a: Agent): Animal | null {
+  let best: Animal | null = null, bv = -Infinity;
+  for (const x of s.fauna.animals) {
+    if (x.tame || !visible(s, x)) continue;
+    const d = Math.hypot(x.x - a.x, x.y - a.y);
+    const st = a.mind.hunt[x.sp];
+    const tot = st ? Object.values(st).reduce((u, v) => ({ n: u.n + v.n, w: u.w + v.w }), { n: 0, w: 0 }) : { n: 0, w: 0 };
+    const rate = (tot.w + 1) / (tot.n + 2);
+    const danger = Math.max(0, x.g.temper) * x.g.size;
+    const v = rate * x.g.size * 3 - d * 0.08 - danger * (1 - (a.mind.program.params.berani ?? 0.4)) * 2 + (x.mood === 'terjerat' ? 5 : 0);
+    if (v > bv) { bv = v; best = x; }
+  }
+  return best;
+}
+/** Pick how to hunt: Inti learns which method works on which species (UCB over its own record). */
+function chooseMethod(s: State, a: Agent, x: Animal, rng: Rng): string {
+  const methods = ['tangan'];
+  const w = bestWeapon(s, a);
+  if (w.id) methods.push('senjata:' + w.id);
+  if (s.agents.length > 1) methods.push('kelompok');
+  if (x.mood === 'terjerat') return 'jerat';
+  const st = a.mind.hunt[x.sp] ?? {};
+  const total = methods.reduce((n, m) => n + (st[m]?.n ?? 0), 0) + 1;
+  let best = methods[0], bv = -Infinity;
+  for (const m of methods) {
+    const r = st[m] ?? { n: 0, w: 0 };
+    const v = (r.w + 0.5) / (r.n + 1) + Math.sqrt((2 * Math.log(total + 1)) / (r.n + 1)) * 0.6 + rng.next() * 0.05;
+    if (v > bv) { bv = v; best = m; }
+  }
+  return best;
+}
+function resolveHunt(s: State, a: Agent, x: Animal, method: string, rng: Rng): boolean {
+  const helpers = method === 'kelompok' ? s.agents.filter((b) => b !== a && Math.hypot(b.x - x.x, b.y - x.y) < 5).length : 0;
+  let wp = 0;
+  if (method.startsWith('senjata:')) wp = s.items[method.slice(8)]?.power ?? 0;
+  const power = 1 + wp * 0.9 + helpers * 2;
+  const diff = x.g.size * 1.2 + x.g.speed * 18 + Math.max(0, x.g.temper) * 1.2;
+  const p = x.mood === 'terjerat' ? 0.95 : power / (power + diff);
+  const win = rng.chance(p);
+  recordHunt(a, x.sp, method, win);
+  s.stats.hunts++;
+  const name = spName(s, x.sp);
+  if (win) {
+    s.fauna.animals = s.fauna.animals.filter((y) => y !== x);
+    const meat = Math.max(1, Math.round(x.g.size * 3)), hide = Math.max(1, Math.round(x.g.size * 1.5)), bone = Math.max(1, Math.round(x.g.size));
+    addInv(a.inv, 'daging', meat); addInv(a.inv, 'kulit', hide); addInv(a.inv, 'tulang', bone);
+    learn(s, a, `buru:${x.sp}`, `${name} bisa diburu dan menghasilkan daging, kulit, dan tulang.`, 'buru');
+    learn(s, a, `metode:${x.sp}:${method.split(':')[0]}`, `Berburu ${name} ${methodLabel(s, method)} berhasil.`, 'buru');
+    if (method === 'kelompok') learn(s, a, 'metode:kelompok', 'Berburu bersama klon/warga membuat hewan besar bisa ditaklukkan.', 'buru');
+    log(s, a.name, `Berhasil memburu ${name} ${methodLabel(s, method)}.`, 'learn');
+  } else {
+    x.mood = 'lari';
+    if (x.g.temper > 0.5) {
+      const dmg = 8 + x.g.size * 10;
+      a.tenaga = Math.max(0, a.tenaga - dmg); a.hurt = 60;
+      learn(s, a, `bahaya:${x.sp}`, `${name} ganas dan melawan balik saat diburu.`, 'buru');
+    }
+  }
+  return win;
+}
+export function penReady(s: State): boolean {
+  const p = s.bp.pen;
+  if (!p) return false;
+  return !jobs(s).some((j) => j.want === 'fence');
+}
+export function breedPair(s: State): [Animal, Animal] | null {
+  const p = s.bp.pen;
+  if (!p) return null;
+  const inPen = s.fauna.animals.filter((x) => x.tame && !x.follow && inRect(p, x.x, x.y) && x.age > 600);
+  let best: [Animal, Animal] | null = null, bv = -Infinity;
+  for (let i = 0; i < inPen.length; i++) for (let j = i + 1; j < inPen.length; j++) {
+    const x = inPen[i], y = inPen[j];
+    if (x.sp !== y.sp) continue;
+    const v = x.g.product + y.g.product - (x.g.temper + y.g.temper) * 0.5;
+    if (v > bv) { bv = v; best = [x, y]; }
+  }
+  return best;
 }
 
 // ───────────────────────── inventions placed in the world
@@ -879,18 +1064,27 @@ export function split(s: State, manual = false): Agent | null {
   if (unex > 80) roles.push('penjelajah');
   if (pending > 4) roles.push('pembangun', 'pengumpul');
   if (untried) roles.push('peneliti');
+  if (s.fauna.animals.some((x) => x.tame)) roles.push('peternak');
+  if (s.fauna.animals.some((x) => !x.tame && visible(s, x))) roles.push('pemburu');
   roles.push('pengumpul');
   const used = new Set(s.agents.map((b) => b.role));
   const role = roles.find((r) => !used.has(r)) || rng.pick(roles);
   const mind: Mind = JSON.parse(JSON.stringify(c.mind));
+  // the clone starts with the core's knowledge but counts only its own experience, so merging never double-counts
+  for (const k of Object.keys(mind.n)) mind.n[k] = mind.n[k].map(() => 0);
+  mind.hunt = {};
   const mu = mutate(mind.champion, rng, hints(s, mind));
   mind.program = mu.prog;
   mind.epoch = { r: 0, n: 0, trial: true, start: s.tick, why: mu.why };
   const n = s.stats.splits;
+  // a colony that can feed and house more bodies keeps some of them as permanent residents
+  const beds = hasStruct(s, 'bed').length;
+  const food = Object.keys(s.chest).reduce((x, k) => x + (s.items[k]?.kind === 'makanan' ? s.chest[k] : 0), 0);
+  const resident = !manual && dayOf(s) >= 3 && beds > s.agents.length && food >= 8 && s.agents.filter((x) => x.resident).length < 3;
   const clone: Agent = {
-    id: s.nextId++, name: `Inti·${GREEK[n % GREEK.length]}`, x: c.x + (rng.next() - 0.5) * 0.6, y: c.y + (rng.next() - 0.5) * 0.6,
+    id: s.nextId++, name: `${resident ? 'Warga' : 'Inti'}·${GREEK[n % GREEK.length]}`, x: c.x + (rng.next() - 0.5) * 0.6, y: c.y + (rng.next() - 0.5) * 0.6,
     hue: (c.hue + 40 + n * 47) % 360, clone: true, parent: c.id, role, born: s.tick,
-    kenyang: c.kenyang, tenaga: c.tenaga - 5, inv: {}, task: null, pending: null, mind, merging: false, fx: 1, lastR: 0, queue: [], recent: [],
+    kenyang: c.kenyang, tenaga: c.tenaga - 5, inv: {}, task: null, pending: null, mind, merging: false, fx: 1, lastR: 0, queue: [], recent: [], resident, hurt: 0,
   };
   c.tenaga -= 12;
   s.agents.push(clone);
@@ -899,6 +1093,10 @@ export function split(s: State, manual = false): Agent | null {
   s.cooldown = s.tick + 300;
   log(s, c.name, `${manual ? 'Diminta membelah' : 'Pekerjaan menumpuk, membelah diri'}: ${clone.name} lahir sebagai ${role}. Ia mencoba kode baru: ${mu.why}.`, 'split');
   learn(s, c, 'diri:belah', 'Aku bisa membelah diri untuk mengerjakan banyak hal sekaligus.', 'diri');
+  if (resident) {
+    log(s, c.name, `${clone.name} menetap sebagai warga (${role}). Setiap pagi ia berbagi ilmu dengan Inti.`, 'split');
+    learn(s, c, 'diri:warga', 'Kalau makanan dan kasur cukup, sebagian diriku bisa menetap sebagai warga.', 'diri');
+  }
   saveRng(s);
   return clone;
 }
@@ -913,6 +1111,8 @@ function merge(s: State, cl: Agent) {
   let learned = 0;
   for (const [id, f] of Object.entries(k.facts)) if (!m.facts[id]) { m.facts[id] = f; learned++; }
   for (const [kk, v] of Object.entries(k.tried)) if (m.tried[kk] === undefined) m.tried[kk] = v;
+  for (const [sp, ms] of Object.entries(k.hunt)) for (const [mm, r] of Object.entries(ms)) { const t = ((m.hunt[sp] ??= {})[mm] ??= { n: 0, w: 0 }); t.n += r.n; t.w += r.w; }
+  for (const an of s.fauna.animals) if (an.follow === cl.id) an.follow = c.id;
   for (const key of Object.keys(k.q)) {
     const a = qRow(m, key), b = k.q[key], bn = k.n[key];
     for (let i = 0; i < ACTIONS.length; i++) {
@@ -968,18 +1168,52 @@ export function step(s: State) {
       a.tenaga = Math.max(0, a.tenaga - (a.task?.phase === 'work' ? 0.05 : 0.04) - (a.kenyang <= 0 ? 0.05 : 0));
     }
     if (a.fx > 0) a.fx = Math.max(0, a.fx - 0.02);
-    // clones come home in the evening or when exhausted
-    if (a.clone && !a.merging && (h >= 19 || h < 5 || a.tenaga < 18 || s.tick - a.born > DAY * 0.6)) {
+    if (a.hurt > 0) a.hurt--;
+    // clones come home in the evening or when exhausted; residents (warga) stay
+    if (a.clone && !a.resident && !a.merging && (h >= 19 || h < 5 || a.tenaga < 18 || s.tick - a.born > DAY * 0.6)) {
       a.merging = true; finishLearning(s, a); a.task = null;
     }
     if (a.merging) { goHome(s, a); continue; }
     if (!a.task) decide(s, a);
     run(s, a);
   }
+  // animals live their own lives
+  const rngF = rngOf(s);
+  const traps = devs(s).map(({ i, d }) => ({ i, power: deviceEffects(d).trap })).filter((t) => t.power > 0);
+  const evs = stepFauna(s.fauna, s.world, rngF, s.tick, s.agents.map((x) => ({ id: x.id, x: x.x, y: x.y, lure: x.task?.act === 'jinakkan' })), s.bp.pen ?? null, (id, dmg, an) => {
+    const v = s.agents.find((x) => x.id === id);
+    if (!v) return;
+    v.tenaga = Math.max(0, v.tenaga - dmg); v.hurt = 60;
+    learn(s, v, `bahaya:${an.sp}`, `${spName(s, an.sp)} ganas: ia menyerang kalau didekati.`, 'buru');
+  }, traps, { ...houseCenter(s.bp), r: 6 });
+  saveRng(s);
+  for (const e of evs) { log(s, 'Alam', e, 'create'); learn(s, core(s), `evolusi:${s.tick}`, e, 'hewan', true); }
+  if (s.tick % 30 === 0) for (const a of s.agents) for (const x of s.fauna.animals) {
+    if (Math.hypot(x.x - a.x, x.y - a.y) < 4.5) learn(s, a, `lihat-hewan:${x.sp}`, `Melihat hewan: ${spName(s, x.sp)} (${traits(x.g).join(', ')}).`, 'hewan');
+  }
+  if (Math.floor(((s.tick - 1) % DAY) / DAY * 24) === 5 && Math.floor(h) === 6) dawn(s);
   if (s.tick % 60 === 0) world(s, night);
   if (!night && s.tick > s.cooldown && s.tick % 120 === 0 && wantsSplit(s)) split(s);
   const c = core(s);
   if ((s.tick - c.mind.epoch.start) >= EPOCH) evalEpoch(s, c);
+}
+
+/** Every morning, residents and the core share what they learned (the hive mind). */
+function dawn(s: State) {
+  const c = core(s);
+  for (const a of s.agents) {
+    if (!a.resident) continue;
+    let got = 0;
+    for (const [id, f] of Object.entries(a.mind.facts)) if (!c.mind.facts[id]) { c.mind.facts[id] = f; got++; }
+    for (const [k, v] of Object.entries(a.mind.tried)) if (c.mind.tried[k] === undefined) c.mind.tried[k] = v;
+    for (const [sp, ms] of Object.entries(a.mind.hunt)) for (const [m, r] of Object.entries(ms)) { const t = ((c.mind.hunt[sp] ??= {})[m] ??= { n: 0, w: 0 }); t.n += r.n; t.w += r.w; }
+    a.mind.hunt = {};
+    a.mind.facts = { ...c.mind.facts };
+    a.mind.tried = { ...c.mind.tried };
+    a.mind.champion = JSON.parse(JSON.stringify(c.mind.champion));
+    a.mind.program = a.mind.champion;
+    if (got) log(s, a.name, `Berbagi ${got} ilmu baru dengan Inti pagi ini.`, 'merge');
+  }
 }
 
 function wantsSplit(s: State): boolean {
@@ -1020,6 +1254,16 @@ function move(s: State, a: Agent, t: Task): boolean {
 
 function run(s: State, a: Agent) {
   const t = a.task!;
+  if (t.phase === 'move' && (t.act === 'buru' || t.act === 'jinakkan')) {
+    const an = s.fauna.animals.find((x) => x.id === t.data.aid);
+    if (!an) { end(s, a); return; }
+    if (Math.hypot(an.x - a.x, an.y - a.y) < 1.2) { t.phase = 'work'; return; }
+    if (s.tick % 20 === 0) {
+      t.data.chase++;
+      if (t.data.chase > 10) { t.phase = 'work'; t.timer = t.dur; }
+      else { const p = findPath(s.world, Math.floor(a.x), Math.floor(a.y), Math.floor(an.x), Math.floor(an.y), true); if (p) t.path = p; }
+    }
+  }
   if (t.phase === 'move') {
     if (move(s, a, t)) { t.phase = 'work'; reveal(s, a, 4); }
     return;
@@ -1043,6 +1287,21 @@ function world(s: State, night: boolean) {
   const w = s.world;
   // food-making inventions
   if (s.tick % 600 === 0) for (const { d } of devs(s)) { const f = deviceEffects(d).food; if (f) addInv(s.chest, 'buah', f); }
+  if (s.tick % 600 === 0 && s.bp.pen) for (const an of s.fauna.animals) {
+    if (!an.tame || an.follow || an.g.product < 0.45 || !inRect(s.bp.pen, an.x, an.y) || !rng.chance(an.g.product * 0.6)) continue;
+    const it = PRODUCT[an.g.ptype];
+    addInv(s.chest, it, 1);
+    learn(s, core(s), `produk:${an.sp}`, `${spName(s, an.sp)} di kandang menghasilkan ${s.items[it].name}.`, 'ternak');
+  }
+  // wild populations recover if they crash
+  if (s.tick % 1200 === 0 && s.fauna.animals.filter((x) => !x.tame).length < 6) {
+    const sps = Object.values(s.fauna.species).filter((x) => !x.bred);
+    const sp = rng.pick(sps);
+    for (let k = 0; k < 2; k++) {
+      const x = rng.int(W), y = rng.int(H);
+      if (walkable(s.world, x, y) && Math.hypot(x - CX, y - CY) > 10) s.fauna.animals.push({ id: s.fauna.nextAnimal++, sp: sp.id, x: x + 0.5, y: y + 0.5, g: childGenome(sp.g, sp.g, rng, 0.06), age: 0, full: 70, tame: false, tx: x, ty: y, mood: 'jalan', cd: 0, follow: 0 });
+    }
+  }
   for (let i = 0; i < W * H; i++) {
     const st = w.st[i];
     if (st && st.t === 'farm' && st.crop >= 0 && st.crop < 1) st.crop = Math.min(1, st.crop + 60 / (DAY * 0.8));
@@ -1124,7 +1383,7 @@ export function serialize(s: State): string {
 export function deserialize(txt: string): State | null {
   try {
     const s = JSON.parse(txt) as State;
-    if (s.v !== 2 || !s.world || !s.agents?.length) return null;
+    if (s.v !== 3 || !s.world || !s.agents?.length) return null;
     jobsCache = null;
     return s;
   } catch { return null; }

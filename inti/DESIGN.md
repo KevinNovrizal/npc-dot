@@ -35,6 +35,14 @@ ujung yang ditulis tangan, karena dihasilkan secara prosedural dari *seed* dunia
 - **Perangkat** bisa dipasang Inti di dunia. Efeknya nyata dan berasal dari sifatnya: menerangi malam, mempercepat kerja, atau menghasilkan makanan.
 - Batasnya: Inti tidak menulis kode program (JavaScript) baru. Ia menulis dan mengubah programnya sendiri dalam bahasa yang dijalankan dengan aman di dalam game, dan bahasa itu sudah cukup untuk membuat perilaku, konsep, dan kebiasaan yang tidak pernah ditulis tangan.
 
+## v3: hewan, berburu, senjata, ternak, rakyat
+- **Hewan punya genom:** ukuran, kecepatan, watak, kesuburan, hasil (susu/telur/wol), warna, jumlah kaki, dan corak. Spesies di tiap dunia diacak.
+- **Evolusi alami:** setiap kelahiran mewarisi gen kedua induk dengan mutasi. Tubuh besar, kecepatan tinggi, dan sifat ganas butuh lebih banyak makan, jadi seleksi alam benar-benar bekerja. Kalau satu garis keturunan menyimpang cukup jauh, lahirlah **spesies baru**.
+- **Senjata** tidak ada di daftar mana pun. Benda yang sifat tajam dan kerasnya tinggi otomatis menjadi senjata, misalnya hasil gabungan tulang dan batu.
+- **Berburu:** Inti memilih sendiri metodenya (tangan kosong, senjata, berburu beramai-ramai dengan klon/warga, atau jerat yang dipasang) dan mencatat mana yang berhasil untuk tiap spesies. Hewan cepat lolos dan hewan ganas melawan balik.
+- **Ternak:** hewan yang jinak dituntun ke kandang yang Inti rancang sendiri. Di sana hewan menghasilkan susu, telur, atau wol. Inti memilih induk terbaik (pembiakan selektif) sampai lahir **ras baru ciptaannya**.
+- **Rakyat:** kalau makanan dan kasur cukup, klon bisa menetap sebagai warga dengan peran sendiri (pemburu, peternak, dan lain-lain). Setiap pagi para warga berbagi ilmu dengan Inti.
+
 ## Contoh IntiScript
 ```
 JIKA kenyang < 25 MAKA makan
