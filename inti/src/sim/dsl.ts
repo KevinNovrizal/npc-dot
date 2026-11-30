@@ -15,19 +15,23 @@ import type { Rng } from './rng';
 export const SENSORS = [
   'kenyang', 'tenaga', 'kayu', 'batu', 'serat', 'buah', 'liat', 'kristal',
   'jam', 'malam', 'ilmu', 'klon', 'barang', 'penemuan', 'hari', 'terang', 'hewan', 'ternak', 'warga', 'daging', 'senjata',
+  'teman', 'musuh', 'dekat', 'marah', 'senang', 'takut', 'bosan', 'paham', 'dendam',
 ] as const;
 export type Sensor = (typeof SENSORS)[number];
 export const SENSOR_RANGE: Record<string, [number, number]> = {
   kenyang: [0, 100], tenaga: [0, 100], kayu: [0, 20], batu: [0, 20], serat: [0, 12], buah: [0, 12], liat: [0, 10],
   kristal: [0, 6], jam: [0, 23], malam: [0, 1], ilmu: [0, 120], klon: [0, 4], barang: [0, 40], penemuan: [0, 40],
   hari: [1, 30], terang: [0, 1], hewan: [0, 20], ternak: [0, 12], warga: [0, 3], daging: [0, 12], senjata: [0, 8],
+  teman: [0, 6], musuh: [0, 6], dekat: [0, 30], marah: [0, 10], senang: [0, 10], takut: [0, 10], bosan: [0, 10], paham: [0, 10], dendam: [0, 10],
 };
 
 export const ACTIONS = [
   'makan', 'tidur', 'jelajah', 'kumpul pohon', 'kumpul batu', 'kumpul serat', 'kumpul buah',
   'kumpul liat', 'kumpul kristal', 'eksperimen', 'buat', 'bangun', 'simpan', 'tanam', 'baca', 'pasang',
   'buru', 'jinakkan', 'ternak',
+  'bicara', 'bantu', 'curi', 'serang', 'bajak', 'rekrut',
 ] as const;
+export const SOCIAL_ACTS = ['bicara', 'bantu', 'curi', 'serang', 'bajak', 'rekrut'] as const;
 export type ActName = (typeof ACTIONS)[number];
 
 /** Parameters of Inti's own decision system. Changing them changes how it thinks. */
@@ -46,6 +50,8 @@ export const PARAMS: Record<string, { lo: number; hi: number; def: number; label
   w_buru: { lo: 0, hi: 3, def: 1, label: 'dorongan berburu' },
   w_ternak: { lo: 0, hi: 3, def: 1, label: 'dorongan beternak' },
   berani: { lo: 0, hi: 1, def: 0.4, label: 'keberanian melawan hewan ganas' },
+  w_sosial: { lo: 0, hi: 3, def: 1, label: 'dorongan bergaul & menolong' },
+  w_jahat: { lo: 0, hi: 3, def: 0.5, label: 'dorongan mencuri, menyerang & membajak' },
 };
 export const defaultParams = () => Object.fromEntries(Object.entries(PARAMS).map(([k, v]) => [k, v.def]));
 
@@ -58,7 +64,8 @@ export type Expr =
   | { k: 'not'; a: Expr }
   | { k: 'true' };
 
-export interface Rule { when: Expr; act: string }
+/** `by` marks a rule planted by another Inti (a hijack); the owner may never notice it. */
+export interface Rule { when: Expr; act: string; by?: number }
 export interface Concept { name: string; expr: Expr }
 export interface Routine { name: string; steps: ActName[] }
 export interface Program {
@@ -232,7 +239,7 @@ function randCmp(rng: Rng, vocab: string[]): Expr {
   if (rng.chance(0.2)) { const o = rng.pick(vocab); left = { k: 'bin', op: rng.pick(['+', '-'] as const), a: left, b: { k: 'var', name: o } }; }
   return { k: 'cmp', op: rng.chance(0.5) ? '<' : '>', a: left, b: { k: 'num', v: Math.round(lo + rng.next() * (hi - lo)) } };
 }
-function randCond(rng: Rng, vocab: string[]): Expr {
+export function randCond(rng: Rng, vocab: string[]): Expr {
   const a = randCmp(rng, vocab);
   if (rng.chance(0.3)) return { k: rng.chance(0.7) ? 'and' : 'or', a, b: randCmp(rng, vocab) };
   return a;

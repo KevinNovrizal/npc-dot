@@ -82,3 +82,21 @@ Pemain menjadi kekuatan alam, bukan pengendali makhluk.
 - **Diplomasi**: opini antar suku (budaya, iman, perbatasan, dagang), sekutu, perang (pasukan berjalan, pertempuran, desa direbut), damai karena lelah perang, pecah saat suksesi atau ketidakpuasan, bersatu secara damai.
 - **Alam** (`src/sim/nature.ts`): 4 musim (1 tahun = 8 hari), awan bergerak, hujan, badai petir, kemarau, kebakaran yang menjalar, banjir, gempa yang mengubah tanah, meteor berkristal, wabah yang menyebar lewat pedagang. Suku yang menyaksikan kuasa bisa mulai memuja dewa baru.
 - **Sejarah**: semua peristiwa ditulis otomatis per tahun (tab Sejarah).
+
+## v5: banyak Inti (src/sim/social.ts)
+
+Dunia dimulai dengan 4 Inti (maks 7). Masing-masing punya `soul`: watak 9 sumbu yang bergeser oleh pengalaman,
+perasaan (senang/marah/takut/bosan), hubungan per Inti (suka, percaya, dendam, rasa bersalah), tujuan buatan sendiri,
+dan leksikon sendiri. Klon memakai jiwa Inti induknya dan punya `loyal`; klon yang kesetiaannya habis bisa membelot
+dan menjadi Inti baru dengan dialek turunan.
+
+Yang dirancang (aturan) vs yang muncul sendiri:
+- Dirancang: daftar aksi sosial (bicara, bantu, curi, serang, bajak, rekrut), cara watak memberi bobot dorongan dan
+  hadiah, rumus peluang setiap aksi, permainan penamaan (kata yang dipahami menguat, kata asing bisa ditiru dari konteks).
+- Muncul: siapa berteman/bermusuhan dengan siapa, kata bersama dan susunan kalimat yang menyebar, tujuan mana yang
+  disukai tiap Inti (`gv`), aksi mana yang terbukti memajukan tujuan (`links`), aturan kode yang ditanam/diajarkan
+  antar-Inti lalu bertahan atau dibuang lewat uji A/B, pembelotan klon.
+
+Inti bisa mengabaikan aturan kodenya sendiri (peluang dari sabar & bosan), dan emosi kuat bisa mengalahkan kode.
+`bajak` menanam aturan bertanda `by` ke kode Inti lain; korban bisa menyadarinya di akhir epoch atau saat
+memberi barang tanpa alasan. Simpanan v5: `inti.save.v5`.

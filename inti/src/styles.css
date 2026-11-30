@@ -162,3 +162,29 @@ body.power-on #news { top: calc(env(safe-area-inset-top) + 112px); }
 .law.trial { background: #fff7e0; }
 .yr { font-weight: 800; font-size: 13px; margin: 14px 0 4px; color: var(--soft); }
 .hk { display: inline-block; width: 22px; text-align: center; }
+
+/* many Inti */
+.inti { border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; margin-bottom: 8px; background: #fff; cursor: pointer; }
+.inti.open { border-color: #c9d3e0; box-shadow: 0 2px 10px rgba(16,24,40,.06); cursor: default; }
+.inti .top { display: flex; align-items: center; gap: 8px; }
+.inti .nm { font-weight: 800; font-size: 16px; flex: 1; }
+.inti .md { font-size: 13px; color: var(--soft); }
+.inti .sub { color: var(--soft); font-size: 12.5px; margin-top: 3px; }
+.inti .goal { font-size: 13.5px; margin-top: 6px; }
+.inti .goal i { display: block; height: 5px; border-radius: 3px; background: #eceef1; margin-top: 4px; overflow: hidden; }
+.inti .goal i b { display: block; height: 100%; background: #f59e0b; border-radius: 3px; }
+.psy { display: grid; grid-template-columns: auto 1fr auto; gap: 5px 8px; align-items: center; font-size: 12px; color: var(--soft); }
+.psy i { display: block; height: 6px; border-radius: 3px; background: linear-gradient(90deg, #e9edf3, #dfe5ee); position: relative; }
+.psy i b { position: absolute; top: -3px; width: 12px; height: 12px; margin-left: -6px; border-radius: 50%; background: var(--ink); }
+.psy i u { position: absolute; top: -4px; width: 2px; height: 14px; margin-left: -1px; background: #98a2b3; text-decoration: none; }
+.psy span:nth-child(3n) { text-align: right; }
+.psy.mood i b.fill { position: absolute; inset: 0 auto 0 0; top: 0; width: auto; height: 100%; margin: 0; border-radius: 3px; background: #f59e0b; }
+.mx, .dict { display: grid; gap: 3px; font-size: 12px; }
+.mx .h, .dict .h { font-weight: 700; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mx .c { text-align: center; border-radius: 6px; padding: 4px 0; font-variant-numeric: tabular-nums; }
+.mx .c.self { color: var(--faint); }
+.dict span { padding: 3px 4px; border-radius: 6px; background: #f6f7f9; text-align: center; font-family: ui-monospace, Menlo, monospace; overflow: hidden; text-overflow: ellipsis; }
+.dict .g { font-family: inherit; text-align: left; background: none; color: var(--soft); }
+.dict .shared { background: #dcf3e4; color: #1c6b3a; font-weight: 700; }
+.rule.hacked { border-color: #f4b4ae; background: #fff4f2; }
+.planted { font-size: 12.5px; color: #b42318; font-weight: 600; margin-bottom: 4px; }

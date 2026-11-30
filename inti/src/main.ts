@@ -3,16 +3,17 @@ import { draw, TILE, type Camera } from './render';
 import { GROUND, H, OBJ_NAME, OBJ_YIELD, W, idx, inb } from './sim/world';
 import { animalAt, traits, PRODUCT } from './sim/fauna';
 import {
-  STRUCT_NAME, canSplit, core, dayOf, deserialize, devices, hour, newGame, recall, serialize, split, step, taskLabel, teach, yearOf, seasonName,
+  STRUCT_NAME, canSplit, clonesOf, core, dayOf, deserialize, devices, goalProg, hour, newGame, recall, roots, rootOf, serialize, split, step, taskLabel, teach, yearOf, seasonName,
   type Agent, type State,
 } from './sim/sim';
+import { MEANING_GLOSS, MOOD_ICON, PSY_KEYS, PSY_LABEL, moodText, relLabel, titleOf, topWord, understanding } from './sim/social';
 import { describe as describeItem, deviceText, propText } from './sim/items';
 import { POWERS, POWER_CATS, applyPower, powerById, type PowerCat } from './sim/powers';
 import { leaderTraits, popOf, powerOf, printCivRule, tribeOf, tribeTitle, unitAt, villageAt, type Tribe } from './sim/civ';
 import { swatch } from './terrain';
 import { PARAMS, parseProgram, printExpr, printProgram, printRule, type Expr, type Program, type Rule } from './sim/dsl';
 
-const SAVE_KEY = 'inti.save.v4';
+const SAVE_KEY = 'inti.save.v5';
 const PREF_KEY = 'inti.prefs.v1';
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const esc = (x: string) => x.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
@@ -24,7 +25,7 @@ let paused = false;
 let selected: number | null = core(s).id;
 let follow = true;
 let tab = 'inti';
-let intiView = 'pikiran';
+let intiView = 'para';
 let histView = 'semua';
 let kingSel: number | null = null;
 let power: string | null = null;
@@ -279,11 +280,11 @@ $('handle').addEventListener('pointerup', (e) => {
 });
 
 // ───────────── news line (one at a time, calm)
-const IMPORTANT = new Set(['split', 'merge', 'code', 'house', 'create', 'big']);
+const IMPORTANT = new Set(['split', 'merge', 'code', 'house', 'create', 'big', 'social', 'goal', 'talk']);
 let lastEntry = s.log[s.log.length - 1];
 let newsUntil = 0;
 const newsQueue: { who: string; text: string; kind: string }[] = [];
-const BIG_HIST = new Set(['perang', 'kerajaan', 'pecah', 'bersatu', 'bencana', 'zaman', 'suku', 'aliansi', 'damai', 'tuhan']);
+const BIG_HIST = new Set(['perang', 'kerajaan', 'pecah', 'bersatu', 'bencana', 'zaman', 'suku', 'aliansi', 'damai', 'tuhan', 'sosial']);
 let lastHist = s.hist[s.hist.length - 1];
 function news(now: number) {
   const at = lastEntry ? s.log.lastIndexOf(lastEntry) : -1;
@@ -306,7 +307,7 @@ function news(now: number) {
   }
 }
 $('news').onclick = () => { newsUntil = 0; $('news').classList.add('hidden'); openSheet('sejarah'); };
-const HIST_ICON: Record<string, string> = { perang: '⚔️', damai: '🕊️', aliansi: '🤝', kerajaan: '👑', pecah: '💔', bersatu: '🫂', bencana: '🌋', zaman: '⏳', suku: '🏘️', penemuan: '💡', dagang: '🐪', pemimpin: '🧓', hukum: '📜', tuhan: '🙏', hewan: '🐾' };
+const HIST_ICON: Record<string, string> = { perang: '⚔️', damai: '🕊️', aliansi: '🤝', kerajaan: '👑', pecah: '💔', bersatu: '🫂', bencana: '🌋', zaman: '⏳', suku: '🏘️', penemuan: '💡', dagang: '🐪', pemimpin: '🧓', hukum: '📜', tuhan: '🙏', hewan: '🐾', sosial: '🧠' };
 
 const clock = (t: number) => { const h = hour({ tick: t } as State); return `${String(Math.floor(h)).padStart(2, '0')}:${String(Math.floor((h % 1) * 60)).padStart(2, '0')}`; };
 
@@ -319,8 +320,10 @@ function dock() {
   const a = selAgent();
   $('cd-dot').style.background = `radial-gradient(circle at 50% 50%, #fff 0 22%, ${color(a)} 24%)`;
   $('cd-name').textContent = a.name;
-  const c = core(s);
-  $('cd-meta').textContent = `${a.clone ? a.role : `${Object.keys(c.mind.facts).length} ilmu · kode v${c.mind.champion.version}`}${s.agents.length > 1 ? ` · ${s.agents.length} diri` : ''}`;
+  const r = rootOf(s, a), so = r.soul!;
+  $('cd-meta').textContent = a.clone
+    ? `${a.resident ? 'warga' : 'klon'} ${a.role ?? ''} milik ${r.name} · setia ${Math.round(a.loyal * 100)}%`
+    : `${MOOD_ICON[moodText(so.mood)]} ${titleOf(so.psy)} · ${Object.keys(a.mind.facts).length} ilmu · v${a.mind.champion.version}`;
   $('cd-doing').textContent = `${cap(taskLabel(a))}${a.task?.why ? ` · ${a.task.why}` : ''}`;
   $('cd-k').style.cssText = `--v:${a.kenyang}%;--c:#f97366`;
   $('cd-t').style.cssText = `--v:${a.tenaga}%;--c:#60a5fa`;
@@ -361,7 +364,7 @@ function viewPikiran(): string {
   const inv = Object.entries(a.inv).map(([k, n]) => itemChip(k, n)).join('') || '<span class="muted">Tidak membawa apa-apa.</span>';
   const chest = Object.entries(s.chest).map(([k, n]) => itemChip(k, n)).join('') || '<span class="muted">Kosong.</span>';
   return `${who()}
-  <div class="box"><div class="muted">${a.clone ? `Klon ${esc(a.role || '')}, akan menyatu kembali sore nanti` : 'Inti utama'}</div>
+  <div class="box"><div class="muted">${a.clone ? `${a.resident ? 'Warga' : 'Klon'} ${esc(a.role || '')} milik ${esc(rootOf(s, a).name)} · kesetiaan ${Math.round(a.loyal * 100)}%${a.resident ? '' : ', akan menyatu kembali sore nanti'}` : `${esc(titleOf(a.soul!.psy))} · ${MOOD_ICON[moodText(a.soul!.mood)]} ${moodText(a.soul!.mood)}`}</div>
   <p style="font-size:16px;margin:4px 0 2px"><b>${esc(cap(taskLabel(a)))}</b></p>
   <div class="muted">${a.task?.why ? `Alasan: ${esc(a.task.why)}` : ''}</div></div>
   ${meter('Kenyang', a.kenyang, '#f97366')}${meter('Tenaga', a.tenaga, '#60a5fa')}
@@ -372,24 +375,24 @@ function viewPikiran(): string {
     <div class="stat"><span>Hadiah terakhir</span><b>${a.lastR >= 0 ? '+' : ''}${a.lastR.toFixed(2)}</b></div>
   </div>
   <div class="actions">
-    <button class="btn" id="b-split" ${canSplit(s) ? '' : 'disabled'}>✂️ Belah diri</button>
-    <button class="btn ghost" id="b-merge" ${s.agents.length > 1 ? '' : 'disabled'}>🫂 Satukan semua</button>
+    <button class="btn" id="b-split" ${canSplit(s, rootOf(s, a)) ? '' : 'disabled'}>✂️ Belah ${esc(rootOf(s, a).name)}</button>
+    <button class="btn ghost" id="b-merge" ${s.agents.some((x) => x.clone) ? '' : 'disabled'}>🫂 Panggil semua klon</button>
   </div>
-  <p class="muted">Inti juga membelah dan menyatu sendiri kalau ia merasa perlu.</p>
+  <p class="muted">Setiap Inti juga membelah dan menyatu sendiri kalau ia merasa perlu. Klon yang tidak setia bisa menolak pulang.</p>
   <h3>Dibawa</h3><div class="items">${inv}</div>
   <h3>Simpanan rumah</h3><div class="items">${chest}</div>`;
 }
 
 const KIND_LABEL: Record<string, string> = { buru: 'Berburu', ternak: 'Ternak', hewan: 'Hewan', resep: 'Resep', cipta: 'Ciptaan', alam: 'Alam', alat: 'Alat', rumah: 'Rumah', kode: 'Kode', diri: 'Diri', peta: 'Peta', gagal: 'Gagal' };
 function viewIlmu(): string {
-  const c = core(s);
+  const c = rootOf(s, selAgent());
   const facts = Object.values(c.mind.facts).filter((f) => !f.id.startsWith('punya:'));
   const inventions = Object.values(s.items).filter((d) => !d.base && Object.values(c.mind.tried).includes(d.id));
   const seg = `<div class="seg">${['penemuan', 'hewan', 'fakta', 'gagal'].map((v) => `<button data-iv="${v}" class="${ilmuView === v ? 'on' : ''}">${{ penemuan: `Penemuan (${inventions.length})`, hewan: 'Hewan', fakta: 'Fakta', gagal: 'Gagal' }[v as 'penemuan']}</button>`).join('')}</div>`;
   if (ilmuView === 'hewan') {
     const sps = Object.values(s.fauna.species);
     const known = sps.filter((sp) => c.mind.facts[`lihat-hewan:${sp.id}`] || sp.bred);
-    if (!known.length) return seg + '<p class="muted">Inti belum melihat hewan apa pun.</p>';
+    if (!known.length) return seg + `<p class="muted">${esc(c.name)} belum melihat hewan apa pun.</p>`;
     return seg + `<p class="muted" style="margin-top:0">Spesies muncul dan berubah sendiri: setiap kelahiran mewarisi gen induknya dengan sedikit mutasi.</p><ul class="list">${known.map((sp) => {
       const pop = s.fauna.animals.filter((a) => a.sp === sp.id);
       const st = c.mind.hunt[sp.id];
@@ -432,7 +435,9 @@ function ruleCard(r: Rule, p: Program, isNew: boolean): string {
   const rt = p.routines.find((x) => x.name === r.act);
   const act = rt ? `kebiasaan “${rt.name}” (${rt.steps.join(' → ')})` : r.act;
   const when = r.when.k === 'true' ? 'Selalu' : `Kalau ${say(r.when)}`;
-  return `<div class="rule${isNew ? ' new' : ''}"><div class="say">${esc(when)} → <b>${esc(act)}</b></div><code>${kw(printRule(r))}</code></div>`;
+  const by = r.by ? s.agents.find((x) => x.id === r.by) : null;
+  const planted = r.by ? `<div class="planted">⚠️ Ditanam oleh ${esc(by?.name ?? 'Inti lain')}. Pemilik kode ini belum tentu menyadarinya.</div>` : '';
+  return `<div class="rule${isNew ? ' new' : ''}${r.by ? ' hacked' : ''}">${planted}<div class="say">${esc(when)} → <b>${esc(act)}</b></div><code>${kw(printRule(r))}</code></div>`;
 }
 function programView(p: Program, base?: Program): string {
   const baseLines = new Set(base ? printProgram(base).split('\n') : []);
@@ -449,9 +454,9 @@ function programView(p: Program, base?: Program): string {
 function viewKode(): string {
   const a = selAgent();
   const m = a.mind;
-  const c = core(s);
+  const c = rootOf(s, a);
   let html = who();
-  html += `<p class="muted" style="margin-top:0">Ini kode yang ditulis Inti sendiri. Aturan dibaca dari atas; kalau tidak ada yang cocok, ia memakai pengalaman dan rasa ingin tahu. Secara berkala ia mencoba versi baru dan hanya menyimpannya kalau hasilnya terbukti lebih baik.</p>`;
+  html += `<p class="muted" style="margin-top:0">Ini kode yang ditulis ${esc(a.name)} sendiri (kecuali baris bertanda ⚠️, yang ditanam Inti lain). Aturan dibaca dari atas; kalau tidak ada yang cocok, ia memakai pengalaman dan rasa ingin tahu. Secara berkala ia mencoba versi baru dan hanya menyimpannya kalau hasilnya terbukti lebih baik.</p>`;
   html += `<h3>Yang dipakai sekarang · v${m.champion.version}</h3>${programView(m.champion)}`;
   if (m.epoch.trial) html += `<h3>Sedang diuji</h3><p class="muted" style="margin:0 0 8px">${esc(cap(m.epoch.why))}. Yang hijau adalah bagian baru.</p>${programView(m.program, m.champion)}`;
   html += `<h3>Sejarah perubahan</h3><ul class="list">${[...c.mind.history].reverse().slice(0, 15).map((h) => `<li><span class="tag">v${h.v}</span><span>${esc(cap(h.why))} <span class="muted">· hari ${h.day}, ${esc(h.by)}</span></span></li>`).join('')}</ul>`;
@@ -461,14 +466,65 @@ function viewKode(): string {
   <div id="teach-msg"></div>
   <div class="actions"><button class="btn" id="teach-go">Ajarkan</button><button class="btn ghost" id="teach-reset">Kembalikan</button></div>
   <p class="muted">Contoh:<br><code>KONSEP lapar = kenyang &lt; 30 DAN buah &lt; 2</code><br><code>RUTIN panen = kumpul buah, simpan</code><br><code>JIKA lapar ATAU BUKAN malam MAKA panen</code><br><code>ATUR penasaran = 1.5</code></p>
-  <p class="muted">Yang bisa dibaca: kenyang, tenaga, kayu, batu, serat, buah, liat, kristal, daging, jam, malam, ilmu, klon, warga, hewan, ternak, senjata, barang, penemuan, hari, terang, dan nama benda apa pun yang sudah ditemukan. Aksi baru: buru, jinakkan, ternak.</p></details>`;
+  <p class="muted">Yang bisa dibaca: kenyang, tenaga, kayu, batu, serat, buah, liat, kristal, daging, jam, malam, ilmu, klon, warga, hewan, ternak, senjata, barang, penemuan, hari, terang, teman, musuh, dekat, marah, senang, takut, bosan, paham, dendam, dan nama benda apa pun yang sudah ditemukan. Aksi sosial: bicara, bantu, curi, serang, bajak, rekrut.</p></details>`;
   return html;
 }
 
 
 function viewInti(): string {
-  const seg = `<div class="seg">${['pikiran', 'kode', 'ilmu', 'jurnal'].map((v) => `<button data-inv="${v}" class="${intiView === v ? 'on' : ''}">${cap(v)}</button>`).join('')}</div>`;
-  return seg + (intiView === 'kode' ? viewKode() : intiView === 'ilmu' ? viewIlmu() : intiView === 'jurnal' ? viewJurnal() : viewPikiran());
+  const L: Record<string, string> = { para: 'Para Inti', pikiran: 'Pikiran', kode: 'Kode', bahasa: 'Bahasa', ilmu: 'Ilmu', jurnal: 'Jurnal' };
+  const seg = `<div class="seg">${Object.keys(L).map((v) => `<button data-inv="${v}" class="${intiView === v ? 'on' : ''}">${L[v]}</button>`).join('')}</div>`;
+  return seg + (intiView === 'para' ? viewPara() : intiView === 'kode' ? viewKode() : intiView === 'bahasa' ? viewBahasa() : intiView === 'ilmu' ? viewIlmu() : intiView === 'jurnal' ? viewJurnal() : viewPikiran());
+}
+
+const REL_CLASS: Record<string, string> = { sahabat: 'ally', teman: 'ally', musuh: 'war', 'tidak suka': 'war', curiga: 'war' };
+function viewPara(): string {
+  const rs = roots(s);
+  const sel = rootOf(s, selAgent());
+  let html = `<p class="muted" style="margin-top:0">${rs.length} Inti hidup bersama. Watak mereka berubah karena pengalaman, tujuan mereka dibuat sendiri, dan hubungan mereka tumbuh dari apa yang terjadi di antara mereka. Ketuk untuk melihat lebih dalam.</p>`;
+  for (const r of rs) {
+    const so = r.soul!, open = r === sel, md = moodText(so.mood);
+    const g = so.goal, gp = g ? goalProg(s, r, g) : 0;
+    const cl = clonesOf(s, r);
+    const planted = r.mind.champion.rules.filter((x) => x.by && x.by !== r.id).length;
+    html += `<div class="inti${open ? ' open' : ''}" data-root="${r.id}"><div class="top"><span class="dot" style="background:${color(r)};width:14px;height:14px"></span><span class="nm">${esc(r.name)}</span><span class="md">${MOOD_ICON[md]} ${md}</span></div>
+    <div class="sub">${esc(titleOf(so.psy))} · ${Object.keys(r.mind.facts).length} ilmu · kode v${r.mind.champion.version} · ${cl.length} klon${planted ? ' · <b style="color:#b42318">dibajak</b>' : ''}</div>
+    <div class="goal">${g ? `🎯 «${esc(g.name)}» ${esc(g.text)}<i><b style="width:${Math.round(gp * 100)}%"></b></i>` : '<span class="muted">Belum punya tujuan. Sedang mencari apa yang ia mau.</span>'}</div>
+    <div class="chips">${rs.filter((o) => o !== r).map((o) => { const rel = so.rel[o.id]; const l = relLabel(rel); return `<span class="${REL_CLASS[l] ?? ''}">${esc(o.name)}: ${l}</span>`; }).join('')}</div>`;
+    if (open) {
+      html += `<h3>Watak (berubah oleh pengalaman)</h3><div class="psy">${PSY_KEYS.map((k) => { const v = so.psy[k], b0 = so.born[k]; return `<span>${PSY_LABEL[k][0]}</span><i><b style="left:${Math.round(v * 100)}%"></b><u style="left:${Math.round(b0 * 100)}%"></u></i><span>${PSY_LABEL[k][1]}</span>`; }).join('')}</div>
+      <p class="muted" style="margin:4px 0 0">Titik tebal: sekarang. Garis tipis: saat lahir (${esc(so.from)}).</p>
+      <h3>Perasaan</h3><div class="psy mood">${(['senang', 'marah', 'takut', 'bosan'] as const).map((k) => `<span>${k}</span><i><b class="fill" style="width:${Math.round(so.mood[k] * 100)}%"></b></i><span>${Math.round(so.mood[k] * 100)}</span>`).join('')}</div>
+      <h3>Hubungan</h3><ul class="list">${rs.filter((o) => o !== r).map((o) => { const rel = so.rel[o.id]; return `<li><span class="dot" style="background:${color(o)};margin-top:5px"></span><span><b>${esc(o.name)}</b> · ${relLabel(rel)}${rel ? `<br><span class="muted">suka ${rel.suka >= 0 ? '+' : ''}${rel.suka.toFixed(2)} · percaya ${rel.percaya.toFixed(2)} · dendam ${rel.dendam.toFixed(2)} · ${rel.kenal}× bertemu${rel.last ? ` · terakhir: ${esc(rel.last)}` : ''}</span>` : ''}</span></li>`; }).join('')}</ul>
+      <h3>Klon</h3>${cl.length ? `<ul class="list">${cl.map((c) => `<li><span class="dot" style="background:${color(c)};margin-top:5px"></span><span><b>${esc(c.name)}</b> · ${c.resident ? 'warga' : 'klon'} ${esc(c.role ?? '')} · kesetiaan ${Math.round(c.loyal * 100)}%</span></li>`).join('')}</ul>` : '<p class="muted">Tidak ada klon saat ini.</p>'}
+      <h3>Tujuan yang pernah ia buat</h3>${so.goals.length ? `<ul class="list">${[...so.goals].reverse().slice(0, 8).map((x) => `<li><span class="tag">${x.ok ? '✓' : '✗'} H${x.day}</span><span>«${esc(x.name)}» ${esc(x.text)}</span></li>`).join('')}</ul>` : '<p class="muted">Belum ada.</p>'}
+      <p class="muted">Jenis tujuan yang ia sukai (dipelajari dari pengalaman): ${Object.entries(so.gv).sort((a, b) => b[1].v - a[1].v).map(([k, v]) => `${k} ${v.v >= 0 ? '+' : ''}${v.v.toFixed(2)}`).join(', ') || 'belum tahu'}. Mengabaikan kodenya sendiri ${so.ignored}×.</p>`;
+    }
+    html += `</div>`;
+  }
+  return html;
+}
+
+function viewBahasa(): string {
+  const rs = roots(s);
+  const me = rootOf(s, selAgent()), L = me.soul!.lex;
+  let html = `<p class="muted" style="margin-top:0">Setiap Inti lahir dengan bunyi dan kata ciptaannya sendiri. Kata yang dimengerti lawan bicara makin kuat, kata yang tidak dimengerti bisa ditiru dari konteks. Bahasa bersama tidak ditulis di kode: ia muncul sendiri dari ribuan percakapan, atau tidak muncul sama sekali.</p>`;
+  html += `<div class="who">${rs.map((r) => `<button data-who="${r.id}" class="${r === me ? 'on' : ''}"><span class="dot" style="background:${color(r)}"></span>${esc(r.name)}</button>`).join('')}</div>`;
+  html += `<div class="grid2"><div class="stat"><span>Kata yang dikenal</span><b>${Object.keys(L.m).length}</b></div><div class="stat"><span>Kata dari bahasa lain</span><b>${L.adopted}</b></div><div class="stat"><span>Bunyi</span><b style="font-size:15px">${esc(L.c.join(' '))} · ${esc(L.v.join(' '))}</b></div><div class="stat"><span>Susunan kalimat</span><b>${esc(L.order)}</b></div></div>`;
+  // who understands whom
+  html += `<h3>Seberapa paham (baris mendengar kolom)</h3><div class="mx" style="grid-template-columns:auto repeat(${rs.length},1fr)"><span></span>${rs.map((r) => `<span class="h" style="color:${color(r)}">${esc(r.name.slice(0, 5))}</span>`).join('')}${rs.map((li) => `<span class="h" style="color:${color(li)}">${esc(li.name.slice(0, 5))}</span>${rs.map((sp) => { if (sp === li) return '<span class="c self">—</span>'; const u = understanding(sp.soul!.lex, li.soul!.lex); return `<span class="c" style="background:rgba(18,166,122,${(0.08 + u * 0.8).toFixed(2)})">${Math.round(u * 100)}%</span>`; }).join('')}`).join('')}</div>`;
+  // the words themselves, side by side
+  const meanings = Object.keys(MEANING_GLOSS).filter((m) => rs.some((r) => r.soul!.lex.m[m]?.length));
+  for (const r of rs) for (const id of Object.keys(r.soul!.lex.m)) if (s.items[id] && !meanings.includes(id) && rs.filter((x) => x.soul!.lex.m[id]?.length).length >= 2) meanings.push(id);
+  for (const r of rs) if (rs.filter((x) => x.soul!.lex.m[`@${r.id}`]?.length).length >= 2) meanings.push(`@${r.id}`);
+  const gl = (m: string) => m.startsWith('@') ? `sebutan ${s.agents.find((x) => x.id === Number(m.slice(1)))?.name ?? '?'}` : MEANING_GLOSS[m] ?? s.items[m]?.name.toLowerCase() ?? m;
+  html += `<h3>Kamus</h3><p class="muted" style="margin:0 0 6px">Kata yang sama di beberapa Inti ditandai hijau: itu kata bersama yang lahir dari percakapan.</p><div class="dict" style="grid-template-columns:auto repeat(${rs.length},1fr)"><span class="h">arti</span>${rs.map((r) => `<span class="h" style="color:${color(r)}">${esc(r.name.slice(0, 6))}</span>`).join('')}${meanings.slice(0, 60).map((m) => {
+    const ws = rs.map((r) => topWord(r.soul!.lex, m)?.w ?? '');
+    return `<span class="g">${esc(gl(m))}</span>${ws.map((w) => `<span class="${w && ws.filter((x) => x === w).length > 1 ? 'shared' : ''}">${esc(w || '·')}</span>`).join('')}`;
+  }).join('')}</div>`;
+  const talks = [...s.talk].reverse().filter((u) => u.fr === me.id || u.tr === me.id).slice(0, 30);
+  html += `<h3>Percakapan terakhir ${esc(me.name)}</h3>${talks.length ? `<ul class="list">${talks.map((u) => `<li><time>H${Math.floor(u.t / 2400) + 1} ${clock(u.t)}</time><span><b>${esc(u.fn)}</b> → ${esc(u.tn)}: <i>“${esc(u.text)}”</i><br><span class="muted">maksudnya: ${esc(u.gloss)} · didengar: ${esc(u.heard)} · ${Math.round(u.ok * 100)}% paham · ${esc(u.react)}</span></span></li>`).join('')}</ul>` : '<p class="muted">Belum pernah bicara dengan Inti lain.</p>'}`;
+  return html;
 }
 
 const CULT: [keyof Tribe['culture'], string, string][] = [['agresi', 'Agresif', '#e0505a'], ['dagang', 'Pedagang', '#e8a33a'], ['ilmu', 'Ilmuwan', '#6c8ef0'], ['ekspansi', 'Penjelajah', '#3bb37a'], ['iman', 'Religius', '#b06ad8'], ['rajin', 'Rajin', '#8a7a5a']];
@@ -522,7 +578,7 @@ function viewSpesies(): string {
   }).join('')}</ul>`;
 }
 
-const HIST_GROUPS: Record<string, string[] | null> = { semua: null, perang: ['perang', 'damai', 'aliansi', 'pecah', 'bersatu'], bencana: ['bencana'], penemuan: ['penemuan', 'zaman', 'dagang', 'hukum'], bangsa: ['suku', 'kerajaan', 'pemimpin', 'tuhan', 'hewan'] };
+const HIST_GROUPS: Record<string, string[] | null> = { semua: null, inti: ['sosial'], perang: ['perang', 'damai', 'aliansi', 'pecah', 'bersatu'], bencana: ['bencana'], penemuan: ['penemuan', 'zaman', 'dagang', 'hukum'], bangsa: ['suku', 'kerajaan', 'pemimpin', 'tuhan', 'hewan'] };
 function viewSejarah(): string {
   const seg = `<div class="seg">${Object.keys(HIST_GROUPS).map((k) => `<button data-hv="${k}" class="${histView === k ? 'on' : ''}">${cap(k)}</button>`).join('')}</div>`;
   const g = HIST_GROUPS[histView];
@@ -585,6 +641,7 @@ function viewDunia(): string {
 function bindSheet() {
   document.querySelectorAll<HTMLElement>('[data-who]').forEach((b) => (b.onclick = () => { selected = Number(b.dataset.who); setFollow(true); refresh(true); }));
   document.querySelectorAll<HTMLElement>('[data-inv]').forEach((b) => (b.onclick = () => { intiView = b.dataset.inv!; refresh(true); }));
+  document.querySelectorAll<HTMLElement>('[data-root]').forEach((b) => (b.onclick = () => { selected = Number(b.dataset.root); setFollow(true); refresh(true); }));
   document.querySelectorAll<HTMLElement>('[data-hv]').forEach((b) => (b.onclick = () => { histView = b.dataset.hv!; refresh(true); }));
   document.querySelectorAll<HTMLElement>('.tribe[data-king], button[data-king]').forEach((b) => (b.onclick = (e) => {
     if ((e.target as HTMLElement).closest('[data-goto]')) return;
@@ -602,7 +659,7 @@ function bindSheet() {
   document.querySelectorAll<HTMLElement>('[data-lv]').forEach((b) => (b.onclick = () => { logView = b.dataset.lv!; refresh(true); }));
   document.querySelectorAll<HTMLElement>('[data-nv]').forEach((b) => (b.onclick = () => { prefs.news = b.dataset.nv as typeof prefs.news; savePrefs(); refresh(true); }));
   const bs = document.getElementById('b-split');
-  if (bs) bs.onclick = () => { const c = split(s, true); if (c) { selected = c.id; setFollow(true); } refresh(true); };
+  if (bs) bs.onclick = () => { const c = split(s, true, rootOf(s, selAgent())); if (c) { selected = c.id; setFollow(true); } refresh(true); };
   const bm = document.getElementById('b-merge');
   if (bm) bm.onclick = () => { recall(s); refresh(true); };
   const box = document.getElementById('teach-box') as HTMLDetailsElement | null;
@@ -613,10 +670,11 @@ function bindSheet() {
       const { prog, errors } = parseProgram(ta.value);
       const msg = $('teach-msg');
       if (errors.length) { msg.className = 'err'; msg.textContent = errors.join(' · '); return; }
-      teach(s, prog);
-      msg.className = 'ok'; msg.textContent = 'Diterima. Inti akan mengujinya sekarang.';
+      const r = rootOf(s, selAgent());
+      teach(s, prog, r);
+      msg.className = 'ok'; msg.textContent = `Diterima. ${r.name} akan mengujinya sekarang (tapi ia boleh tidak menurut).`;
     };
-    $('teach-reset').onclick = () => { ta.value = printProgram(core(s).mind.champion); };
+    $('teach-reset').onclick = () => { ta.value = printProgram(rootOf(s, selAgent()).mind.champion); };
   }
   const nw = document.getElementById('w-new');
   if (nw) nw.onclick = () => {

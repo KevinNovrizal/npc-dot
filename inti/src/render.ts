@@ -3,7 +3,7 @@ import { deviceEffects } from './sim/items';
 import { drawFog, drawTerrain } from './terrain';
 import { drawCivLabels, drawCivStruct, drawFire, drawFolk, drawFx, drawSeason, drawTerritory, drawUnits, drawWeather, hueMap, shake } from './render2';
 import type { Animal } from './sim/fauna';
-import { devices, hour, type Agent, type State } from './sim/sim';
+import { devices, hour, rootOf, type Agent, type State } from './sim/sim';
 
 const OBJ_DOT: Record<ObjType, string> = { tree: '#2f5a26', rock: '#6f6a64', reed: '#9fb85a', bush: '#c0404c', clay: '#b9714a', crystal: '#b070e0' };
 
@@ -12,7 +12,7 @@ export const TILE = 28;
 
 const ICON: Record<string, string> = {
   makan: '🍓', tidur: '💤', jelajah: '🧭', 'kumpul pohon': '🪓', 'kumpul batu': '⛏️', 'kumpul serat': '🌾', 'kumpul buah': '🍓',
-  'kumpul liat': '🟤', 'kumpul kristal': '💎', eksperimen: '⚗️', buat: '🔨', bangun: '🧱', simpan: '📦', tanam: '🌱', baca: '📜', pasang: '✨', buru: '🏹', jinakkan: '🤝', ternak: '🐑', pulang: '↩️',
+  'kumpul liat': '🟤', 'kumpul kristal': '💎', eksperimen: '⚗️', buat: '🔨', bangun: '🧱', simpan: '📦', tanam: '🌱', baca: '📜', pasang: '✨', buru: '🏹', jinakkan: '🤝', ternak: '🐑', pulang: '↩️', bicara: '💬', bantu: '🎁', curi: '🫳', serang: '👊', bajak: '🧬', rekrut: '🪝',
 };
 
 function matColor(s: State, mat: string): string {
@@ -110,12 +110,12 @@ export function draw(ctx: CanvasRenderingContext2D, s: State, cam: Camera, vw: n
   drawFog(ctx, x0, y0, x1, y1);
   drawFolk(ctx, s, vhm, x0, y0, x1, y1, far);
   drawUnits(ctx, s, x0, y0, x1, y1, far);
-  // threads between clones and core
-  const core = s.agents.find((a) => !a.clone)!;
+  // threads between each clone and the Inti it belongs to
   for (const a of s.agents) {
     if (!a.clone) continue;
-    ctx.strokeStyle = `hsla(${a.hue} 70% 55% / 0.45)`; ctx.lineWidth = 0.05; ctx.setLineDash([0.15, 0.15]);
-    ctx.beginPath(); ctx.moveTo(core.x, core.y); ctx.lineTo(a.x, a.y); ctx.stroke(); ctx.setLineDash([]);
+    const root = rootOf(s, a);
+    ctx.strokeStyle = `hsla(${root.hue} 70% 55% / ${0.2 + a.loyal * 0.4})`; ctx.lineWidth = 0.05; ctx.setLineDash([0.15, 0.15]);
+    ctx.beginPath(); ctx.moveTo(root.x, root.y); ctx.lineTo(a.x, a.y); ctx.stroke(); ctx.setLineDash([]);
   }
   for (const a of s.agents) drawAgent(ctx, a, a.id === selected, t);
   drawFx(ctx, s, t);
@@ -155,11 +155,37 @@ export function draw(ctx: CanvasRenderingContext2D, s: State, cam: Camera, vw: n
       ctx.font = `${fs}px system-ui, "Noto Color Emoji", sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.fillStyle = '#000'; ctx.fillText(icon, X + r * 0.4 + fs * 0.72, Y - r - fs * 0.62);
     }
-    if (a.id === selected || cam.z > 1.3) {
-      ctx.font = `600 ${Math.max(10, fs * 0.8)}px system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+    if (a.id === selected || cam.z > 1.3 || !a.clone) {
+      ctx.font = `${a.clone ? 600 : 800} ${Math.max(10, fs * (a.clone ? 0.8 : 0.9))}px system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
       ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(255,255,255,0.9)'; ctx.strokeText(a.name, X, Y + r + 3);
-      ctx.fillStyle = '#1f2937'; ctx.fillText(a.name, X, Y + r + 3);
+      ctx.fillStyle = a.clone ? '#1f2937' : `hsl(${a.hue} 60% 30%)`; ctx.fillText(a.name, X, Y + r + 3);
     }
+  }
+  // speech: their own words, and (for the selected one) what they meant
+  for (const a of s.agents) {
+    if (!a.say || a.say.until < s.tick) continue;
+    const X = sx(a.x), Y = sy(a.y) - (a.clone ? 0.27 : 0.38) * ts - Math.max(11, Math.min(18, ts * 0.42)) * 1.6;
+    if (X < -100 || X > vw + 100 || Y < -60 || Y > vh + 60) continue;
+    const fs = Math.max(11, Math.min(15, ts * 0.36));
+    const life = Math.min(1, (a.say.until - s.tick) / 30);
+    const showGloss = a.id === selected || cam.z > 2.2;
+    ctx.font = `italic 600 ${fs}px system-ui, sans-serif`;
+    const w1 = ctx.measureText(a.say.text).width;
+    ctx.font = `${fs * 0.78}px system-ui, sans-serif`;
+    const g = `“${a.say.gloss}”`;
+    const w2 = showGloss ? ctx.measureText(g).width : 0;
+    const bw = Math.max(w1, w2) + 16, bh = fs * (showGloss ? 2.25 : 1.4) + 6;
+    const bad = a.say.tone === 'ancam' || a.say.tone === 'hina' || a.say.tone === 'tersinggung' || a.say.tone === 'melawan';
+    ctx.globalAlpha = life;
+    ctx.fillStyle = bad ? 'rgba(255,236,234,0.97)' : 'rgba(255,255,255,0.96)';
+    ctx.strokeStyle = `hsl(${rootOf(s, a).hue} 60% 50%)`; ctx.lineWidth = 1.5;
+    rr(ctx, X - bw / 2, Y - bh, bw, bh, 9); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(X - 5, Y - 0.5); ctx.lineTo(X, Y + 6); ctx.lineTo(X + 5, Y - 0.5); ctx.closePath(); ctx.fill();
+    ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+    ctx.font = `italic 600 ${fs}px system-ui, sans-serif`; ctx.fillStyle = bad ? '#9b1c1c' : '#1f2937';
+    ctx.fillText(a.say.text, X, Y - bh + 4);
+    if (showGloss) { ctx.font = `${fs * 0.78}px system-ui, sans-serif`; ctx.fillStyle = '#667085'; ctx.fillText(g, X, Y - bh + 4 + fs * 1.25); }
+    ctx.globalAlpha = 1;
   }
 }
 
