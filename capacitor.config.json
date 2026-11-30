@@ -1,0 +1,6 @@
+{
+  "appId": "com.kevinnovrizal.dots",
+  "appName": "DOTS",
+  "webDir": "dist",
+  "android": { "backgroundColor": "#e9e8e3" }
+}
