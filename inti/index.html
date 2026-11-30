@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+    <meta name="theme-color" content="#2c3340" />
+    <meta name="description" content="INTI: satu makhluk yang belajar sendiri, membelah diri, menyatu kembali, membangun rumah, dan menulis kodenya sendiri." />
+    <link rel="icon" type="image/png" href="./icon-192.png" />
+    <title>INTI</title>
+  </head>
+  <body>
+    <canvas id="view"></canvas>
+    <div id="hud">
+      <div class="clock"><b id="day">Hari 1</b><span id="time">07:00</span></div>
+      <div class="chips">
+        <span class="chip" title="Ilmu">🧠 <b id="c-ilmu">0</b></span>
+        <span class="chip" title="Versi kode">⌨️ v<b id="c-kode">1</b></span>
+        <span class="chip" title="Jumlah diri">🧬 <b id="c-diri">1</b></span>
+      </div>
+      <div class="speed" id="speed">
+        <button data-s="0">⏸</button><button data-s="1" class="on">1×</button><button data-s="4">4×</button><button data-s="12">12×</button><button data-s="40">40×</button>
+      </div>
+    </div>
+    <div id="toasts"></div>
+    <div id="bar">
+      <button id="b-mind" class="primary">🧠 Pikiran</button>
+      <button id="b-split">✂️ Belah</button>
+      <button id="b-merge">🫂 Satukan</button>
+      <button id="b-follow">🎯 Ikuti</button>
+    </div>
+    <div id="sheet" class="hidden">
+      <div class="grip" id="grip"></div>
+      <div class="tabs" id="tabs">
+        <button data-t="status" class="on">Status</button><button data-t="ilmu">Ilmu</button><button data-t="kode">Kode</button><button data-t="jurnal">Jurnal</button><button data-t="dunia">Dunia</button>
+      </div>
+      <div class="body" id="body"></div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

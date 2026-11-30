@@ -1,0 +1,6 @@
+{
+  "appId": "com.kevinnovrizal.inti",
+  "appName": "INTI",
+  "webDir": "dist",
+  "android": { "backgroundColor": "#eef1ea" }
+}

@@ -1,0 +1,52 @@
+# INTI — Dokumen Desain Singkat
+
+## Ide
+Satu makhluk, **Inti**, lahir di dunia kosong tanpa pengetahuan apa pun. Ia belajar
+sendiri dari pengalaman, mencari ilmu karena rasa ingin tahu, membelah diri menjadi
+klon saat pekerjaan menumpuk, lalu menyatu kembali sehingga semua ilmunya terkumpul
+di satu kesatuan. Ia merancang dan mengubah rumahnya sendiri, dan **menulis kode
+perilakunya sendiri** dalam bahasa mini *IntiScript*.
+
+Pemain berperan sebagai pengamat (dan guru): melihat isi pikiran Inti, membaca
+kodenya, dan boleh mengajarinya aturan baru yang akan ia uji sendiri.
+
+## Jujur soal "tanpa batas"
+Tidak ada program yang benar-benar bisa melakukan *apa pun*. Yang dibuat di sini
+adalah sistem **terbuka (open-ended)**: ruang hal yang bisa ditemukan tidak punya
+ujung yang ditulis tangan, karena dihasilkan secara prosedural dari *seed* dunia.
+
+| Kemampuan | Cara kerjanya |
+|---|---|
+| Belajar | Q-learning: setiap aksi diberi nilai dari hasilnya (kenyang, tenaga, ilmu baru, bangunan). |
+| Mencari ilmu | Rasa ingin tahu: bonus untuk aksi yang jarang dicoba dan hadiah besar untuk fakta baru. Kabut peta mendorong menjelajah. |
+| Penemuan tanpa ujung | Alkimia prosedural: dua benda bisa digabung jadi benda baru (alat, makanan, bahan, gulungan ilmu), dan hasilnya bisa digabung lagi tanpa batas tingkat. Tiap dunia beda. |
+| Membelah & menyatu | Inti membuat klon dengan peran (penjelajah, pengumpul, pembangun, peneliti). Tiap klon membawa salinan pikiran dan mencoba versi kode yang berbeda. Saat menyatu: fakta digabung, nilai Q dirata-rata sesuai pengalaman, dan kode terbaik dipakai. Ini evolusi paralel. |
+| Mengubah rumah | Cetak biru rumah berevolusi mengikuti kebutuhan (jumlah klon, barang simpanan). Inti merancang beberapa kandidat, memilih yang terbaik, lalu membongkar/membangun. Dinding di-upgrade saat ia menemukan bahan lebih kuat. |
+| Ngoding sendiri | IntiScript: aturan `JIKA kondisi MAKA aksi`. Inti memutasi kodenya, mengubah pengalaman (nilai Q) menjadi aturan baru, menguji tiap versi selama setengah hari, dan hanya menyimpan versi yang terbukti lebih baik. |
+
+## Contoh IntiScript
+```
+JIKA kenyang < 25 MAKA makan
+JIKA tenaga < 20 MAKA tidur
+JIKA malam > 0 DAN kayu > 6 MAKA bangun
+JIKA ilmu < 12 MAKA eksperimen
+```
+Sensor: `kenyang tenaga kayu batu serat buah jam malam ilmu`.
+Aksi: `makan tidur jelajah kumpul pohon|batu|serat|buah|liat|kristal eksperimen buat bangun simpan tanam baca`.
+
+Kode ini dijalankan oleh penerjemah yang aman di dalam game, jadi Inti tidak bisa
+merusak HP atau mengakses internet.
+
+## Tampilan
+2D vektor bersih (seperti DOTS): rumput lembut, pohon bundar, air biru, Inti berupa
+lingkaran bercahaya; klon lebih kecil dan terhubung benang tipis ke Inti. Kabut
+menutupi area yang belum dijelajahi. Siang/malam.
+
+## Rencana
+1. **MVP (sekarang):** dunia, kebutuhan, Q-learning + rasa ingin tahu, alkimia
+   prosedural, membelah/menyatu, rumah berevolusi, IntiScript yang berevolusi,
+   panel Pikiran/Ilmu/Kode/Jurnal, simpan otomatis, APK Android.
+2. **Berikutnya:** 2 Inti yang bisa bertukar ilmu, ancaman/cuaca, editor kode
+   yang lebih lengkap (variabel, fungsi kecil).
+3. **Opsional:** sambungan LLM supaya Inti bisa "berpikir" dengan bahasa dan menulis
+   aturan yang lebih kaya. Butuh internet dan ada biaya API, jadi hanya kalau kamu mau.
