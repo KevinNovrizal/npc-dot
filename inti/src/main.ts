@@ -439,7 +439,22 @@ const dctx = ((c: CanvasRenderingContext2D) => {
 })(ctx);
 
 let acc = 0, last = performance.now(), lastSave = performance.now(), lastDock = 0;
+let lastErr = 0;
 function frame(now: number) {
+  // never let one error stop the game: report it and keep running
+  try { tick(now); } catch (e) {
+    console.error(e);
+    if (now - lastErr > 10000) { lastErr = now; showError(e); }
+  }
+  requestAnimationFrame(frame);
+}
+function showError(e: unknown) {
+  const el = document.getElementById('news');
+  if (!el) return;
+  el.textContent = `⚠️ Ada error, game tetap jalan: ${String((e as Error)?.message ?? e).slice(0, 90)}`;
+  el.className = ''; el.classList.remove('hidden');
+}
+function tick(now: number) {
   const dt = Math.min(100, now - last); last = now;
   if (!paused) acc += (dt / 1000) * 20 * speed;
   let n = 0;
@@ -456,7 +471,6 @@ function frame(now: number) {
   if (now - lastDock > 200) { dock(); lastDock = now; }
   news(now); refresh();
   if (now - lastSave > 15000) { save(); lastSave = now; }
-  requestAnimationFrame(frame);
 }
 
 document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });

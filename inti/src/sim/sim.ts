@@ -1238,6 +1238,7 @@ function goHome(s: State, a: Agent) {
 }
 
 function move(s: State, a: Agent, t: Task): boolean {
+  if (!t.path.length) return true; // already there (or nothing to follow)
   const nxt = t.path[0];
   const nx = (nxt % W) + 0.5, ny = ((nxt / W) | 0) + 0.5;
   if (!walkable(s.world, nx | 0, ny | 0) && !(t.act === 'bangun' && nxt === t.data.i)) { t.path = []; return true; }
@@ -1384,6 +1385,10 @@ export function deserialize(txt: string): State | null {
   try {
     const s = JSON.parse(txt) as State;
     if (s.v !== 3 || !s.world || !s.agents?.length) return null;
+    // repair positions broken by an older bug (NaN is saved as null)
+    const home = houseCenter(s.bp);
+    for (const a of s.agents) if (!Number.isFinite(a.x) || !Number.isFinite(a.y)) { a.x = Math.floor(home.x) + 0.5; a.y = Math.floor(home.y) + 0.5; a.task = null; }
+    for (const an of s.fauna.animals) if (!Number.isFinite(an.x) || !Number.isFinite(an.y)) { an.x = Math.floor(home.x) + 0.5; an.y = Math.floor(home.y) + 0.5; }
     jobsCache = null;
     return s;
   } catch { return null; }
